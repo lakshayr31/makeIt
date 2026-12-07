@@ -1,3 +1,4 @@
+import asyncio
 from base64 import b64decode
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
@@ -90,9 +91,29 @@ def _decode_image(data_url: str) -> tuple[bytes, str]:
     return image, ext
 
 
-async def _events(store: RunStorePort, run_id: str) -> AsyncIterator[str]:
-    async for record in store.watch(run_id):
-        yield ": keep-alive\n\n" if record is None else f"data: {record.model_dump_json()}\n\n"
+# Every stream ends after STREAM_MAX_SECS and the browser's EventSource reconnects by itself after
+# RECONNECT_MS, getting the latest record again. A stream that never ends makes uvicorn's graceful
+# shutdown (Ctrl+C, --reload) wait forever while any run page is open, and leaves that page talking to
+# the old process.
+STREAM_MAX_SECS = 10.0
+RECONNECT_MS = 1000
+
+
+async def _events(store: RunStorePort, run_id: str, max_secs: float = STREAM_MAX_SECS) -> AsyncIterator[str]:
+    yield f"retry: {RECONNECT_MS}\n\n"
+    records = store.watch(run_id)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max_secs
+    try:
+        while (left := deadline - loop.time()) > 0:
+            try:
+                record = await asyncio.wait_for(anext(records), left)
+            except (TimeoutError, StopAsyncIteration):
+                return
+            yield ": keep-alive\n\n" if record is None else f"data: {record.model_dump_json()}\n\n"
+    finally:
+        if aclose := getattr(records, "aclose", None):
+            await aclose()
 
 
 def make_router(store: RunStorePort, pipeline: PipelinePort, registry: _Registry) -> APIRouter:

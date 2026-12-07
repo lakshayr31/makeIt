@@ -12,6 +12,11 @@ interface Snapshot {
 
 const RECONNECT_FIRST_MS = 1000
 const RECONNECT_MAX_MS = 5000
+// The server ends each stream every ~10 s and the browser reconnects, so a record arrives at least that
+// often. Silence for longer means the connection died without closing (a killed server behind the dev
+// proxy, a laptop waking from sleep): drop it and connect again.
+const SILENT_MS = 30_000
+const SILENCE_CHECK_MS = 5000
 
 function emptySnapshot(id: string): Snapshot {
   return { id, run: null, notFound: false, now: Date.now() }
@@ -29,9 +34,11 @@ export function useRun(id: string) {
     let unsubscribe = () => {}
     let reconnectTimer: number | undefined
     let reconnectDelay = RECONNECT_FIRST_MS
+    let lastHeard = Date.now()
 
     function receive(run: RunRecord) {
       if (cancelled) return
+      lastHeard = Date.now()
       reconnectDelay = RECONNECT_FIRST_MS
       const next = { id, run, notFound: false, now: Date.now() }
       setSnapshot((previous) => {
@@ -41,12 +48,14 @@ export function useRun(id: string) {
     }
 
     function connect() {
+      lastHeard = Date.now()
       unsubscribe = watchRun(id, receive, onLost)
     }
 
-    // The server never ends the stream on its own, so a closed stream means the backend restarted
-    // or the network dropped. Read the run once, then keep reconnecting until the stream is back;
-    // otherwise a restart (the "Stopped … Resume" case) would leave this page frozen until a reload.
+    // EventSource reconnects by itself when a stream ends normally; it gives up (CLOSED) only when the
+    // server answers with an error, e.g. the dev proxy's 502 while the backend restarts. Read the run
+    // once, then keep reconnecting until the stream is back; otherwise a restart (the "Stopped …
+    // Resume" case) would leave this page frozen until a reload.
     async function onLost() {
       if (cancelled) return
       unsubscribe()
@@ -67,9 +76,16 @@ export function useRun(id: string) {
     }
 
     connect()
+    const silenceCheck = window.setInterval(() => {
+      if (Date.now() - lastHeard < SILENT_MS) return
+      unsubscribe()
+      window.clearTimeout(reconnectTimer)
+      connect()
+    }, SILENCE_CHECK_MS)
     return () => {
       cancelled = true
       window.clearTimeout(reconnectTimer)
+      window.clearInterval(silenceCheck)
       unsubscribe()
     }
   }, [id])

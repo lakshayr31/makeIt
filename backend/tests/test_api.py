@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 from io import BytesIO
@@ -300,15 +301,36 @@ async def test_events_stream_sends_record_on_connect(client, store, record):
     assert response.headers["content-type"].startswith("text/event-stream")
     assert response.headers["cache-control"] == "no-cache"
     assert response.headers["x-accel-buffering"] == "no"
-    assert response.text == event + ": keep-alive\n\n"
+    assert response.text == "retry: 1000\n\n" + event + ": keep-alive\n\n"
 
     assert client.get("/api/runs/unknown/events").status_code == 404
     store.watch.assert_called_once_with(record.id)
     events = api._events(store, record.id)
+    assert await anext(events) == "retry: 1000\n\n"
     assert await anext(events) == event
     assert await anext(events) == ": keep-alive\n\n"
     with pytest.raises(StopAsyncIteration):
         await anext(events)
+
+
+async def test_events_stream_ends_after_its_time_limit(record):
+    """A quiet run's stream still ends, so a server shutdown never waits on an open run page."""
+    closed = []
+
+    async def quiet_watch():
+        try:
+            yield record
+            await asyncio.Event().wait()  # no change ever comes
+        finally:
+            closed.append(True)
+
+    class QuietStore:
+        def watch(self, run_id):
+            return quiet_watch()
+
+    events = [e async for e in api._events(QuietStore(), record.id, max_secs=0.05)]
+    assert events == ["retry: 1000\n\n", f"data: {record.model_dump_json()}\n\n"]
+    assert closed == [True]
 
 
 def test_models_lists_steps_without_keys(client, monkeypatch):
