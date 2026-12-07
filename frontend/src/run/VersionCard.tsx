@@ -115,8 +115,8 @@ export function VersionCard({ run, version, onOpenStep, onRedo, onAdjust, onChan
 
           <div className="vc-summary">
             {review && (
-              <span className="vc-review" title={review.title || undefined}>
-                <span className={review.issues > 0 ? 'vc-error' : undefined}>{review.issues} issues</span>
+              <span className="vc-review" title={review.title || 'Brand check'}>
+                <span className={review.issues > 0 ? 'vc-error' : undefined}>{review.issuesLabel}</span>
                 <span>{review.fixed} fixed</span>
               </span>
             )}

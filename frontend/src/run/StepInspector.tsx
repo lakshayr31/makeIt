@@ -78,6 +78,7 @@ function TextArtifact({ artifact }: { artifact: Artifact }) {
 }
 
 function Artifacts({ title, artifacts }: { title: string; artifacts: Artifact[] }) {
+  if (!artifacts.length) return null
   return (
     <section className="si-section">
       <h3>{title}</h3>

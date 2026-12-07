@@ -146,7 +146,7 @@ describe('version card', () => {
   it('counts brand-check issues and says Editable ready only when layers are ready', () => {
     expect(brandCheck(null)).toBeNull()
     expect(brandCheck({ issues: ['Logo too close', 'Text clipped'], fixed: ['Contrast'], suggestions: ['Use larger type'] })).toEqual({
-      issues: 2, fixed: 1, suggestions: 1, title: 'Logo too close\nText clipped',
+      issues: 2, issuesLabel: '2 issues', fixed: 1, suggestions: 1, title: 'Logo too close\nText clipped',
     })
     const ready = attempt(1, { layers: 'ready', steps: [step('layers', { detail: '3 layers' })] })
     const failed = attempt(2, { layers: 'failed', steps: [step('layers', { status: 'error', error: 'Could not split' })] })
@@ -201,8 +201,11 @@ describe('version card', () => {
     expect(finished).toContain('href="#/design/d-run-test-v1-a2"')
     expect(finished).toContain('Open in editor')
     expect(finished).toContain('title="Logo too close"')
-    expect(finished).toContain('1 issues')
+    expect(finished).toContain('>1 issue</span>')
     expect(finished).toContain('1 fixed')
+
+    const clean = renderCard(version(1, attempt(1, { review: { issues: [], fixed: [], suggestions: [] } })))
+    expect(clean).toContain('class="vc-review" title="Brand check"')
   })
 })
 
@@ -231,7 +234,12 @@ describe('step inspector', () => {
     expect(html).toContain('est. $0.04')
     expect(html).toContain('Could not finish this step')
     expect(html).toContain('Could not read the ad')
+    expect(html).toContain('<h3>Inputs</h3>')
+    expect(html).not.toContain('<h3>Output</h3>')
     expect(html).toContain('Step outputs')
     expect(html).toMatch(/href="\/generated\/ad.png" target="_blank"/)
+
+    const noArtifacts = renderInspector(run({ steps: [step('plan', { calls: [call('one')] })] }))
+    expect(noArtifacts).not.toContain('<h3>Inputs</h3>')
   })
 })

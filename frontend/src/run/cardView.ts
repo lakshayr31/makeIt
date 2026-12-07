@@ -3,6 +3,7 @@ import type { Attempt, Review, StepStatus, VersionRecord } from './types'
 
 export const CORE_STEPS: readonly string[] = ['picture', 'compose', 'publish']
 
+// Mirror the backend redo Conflict rule so a new try waits for all core work on this version.
 export function isBusy(version: VersionRecord): boolean {
   return version.attempts.some((attempt) => attempt.steps.some((step) =>
     CORE_STEPS.includes(step.id) && (step.status === 'pending' || step.status === 'running'),
@@ -13,6 +14,7 @@ export function shownAttempt(version: VersionRecord, picked: number | null): Att
   return version.attempts.find((attempt) => attempt.n === picked) ?? currentAttempt(version)
 }
 
+// A server change to the current try takes precedence over an earlier preview selection.
 export function pickForCurrent(version: VersionRecord, pick: { current: number; attempt: number } | null): number | null {
   return pick?.current === version.current ? pick.attempt : null
 }
@@ -48,6 +50,7 @@ export function attemptError(attempt: Attempt): string | null {
   return attempt.steps.find((step) => step.status === 'error')?.error ?? null
 }
 
+// Mirror retry by generating the picture again only when a failed try needs one and has none to reuse.
 export function redrawFrom(attempt: Attempt): 'picture' | 'compose' {
   if (attempt.status === 'error' && !attempt.picture && canNewPicture(attempt) && attempt.from_step !== 'adjust') {
     return 'picture'
@@ -57,8 +60,10 @@ export function redrawFrom(attempt: Attempt): 'picture' | 'compose' {
 
 export function brandCheck(review: Review | null) {
   if (!review) return null
+  const issues = review.issues.length
   return {
-    issues: review.issues.length,
+    issues,
+    issuesLabel: issues === 1 ? '1 issue' : `${issues} issues`,
     fixed: review.fixed.length,
     suggestions: review.suggestions.length,
     title: review.issues.join('\n'),
