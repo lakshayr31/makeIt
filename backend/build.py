@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from config import GENERATED_DIR, IMAGE_MODEL, ROOT, image_client
+from config import ASSETS_DIR, GENERATED_DIR, IMAGE_MODEL, ROOT, image_client
 from layout import solve
 
 CATALOG = ROOT / "assets/brand-kit/catalog.json"
@@ -26,6 +26,8 @@ def _local(url: str) -> Path:
     """'/assets/..' or '/generated/..' URL → file on disk."""
     if url.startswith("/generated/"):
         return GENERATED_DIR / url.removeprefix("/generated/")
+    if url.startswith("/assets/"):
+        return ASSETS_DIR / url.removeprefix("/assets/")
     return ROOT / url.lstrip("/")
 
 

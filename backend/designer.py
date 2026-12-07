@@ -60,6 +60,9 @@ def load(name: str) -> list[dict]:
 
 
 def kit_path(url: str) -> Path:
+    # /assets/ URLs follow ASSETS_DIR (moved by MAKEIT_ASSETS_DIR in tests); anything else is repo-relative.
+    if url.startswith("/assets/"):
+        return ASSETS_DIR / url.removeprefix("/assets/")
     return ROOT / url.lstrip("/")
 
 
