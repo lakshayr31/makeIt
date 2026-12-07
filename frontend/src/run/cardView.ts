@@ -15,8 +15,8 @@ export function shownAttempt(version: VersionRecord, picked: number | null): Att
 }
 
 // A server change to the current try takes precedence over an earlier preview selection.
-export function pickForCurrent(version: VersionRecord, pick: { current: number; attempt: number } | null): number | null {
-  return pick?.current === version.current ? pick.attempt : null
+export function pickForCurrent(version: VersionRecord, pick: { currentWhenPicked: number; attempt: number } | null): number | null {
+  return pick?.currentWhenPicked === version.current ? pick.attempt : null
 }
 
 export function triesLabel(version: VersionRecord, shown: Attempt): string {
@@ -50,7 +50,8 @@ export function attemptError(attempt: Attempt): string | null {
   return attempt.steps.find((step) => step.status === 'error')?.error ?? null
 }
 
-// Mirror retry by generating the picture again only when a failed try needs one and has none to reuse.
+// Redraw ad redraws from the plan (the picture is reused; a failed Adjust's instruction is not re-applied — Resume
+// does that). A failed try with no picture to reuse makes a new one.
 export function redrawFrom(attempt: Attempt): 'picture' | 'compose' {
   if (attempt.status === 'error' && !attempt.picture && canNewPicture(attempt) && attempt.from_step !== 'adjust') {
     return 'picture'

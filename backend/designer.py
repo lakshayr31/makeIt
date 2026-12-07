@@ -158,6 +158,8 @@ async def flash(system: str, parts: list) -> dict:
 
 
 async def gpt_edit(images: list[tuple[str, Image.Image]], prompt: str, size: str) -> Image.Image:
+    # Inside a v2 run the gateway makes the call (and records it); this site has no retry loop, so the
+    # gateway's live provider lets the SDK retry instead (models.json max_retries).
     if (gw := hook.active()):
         return await gw.image_edit(images, prompt, size=size)
     files = []

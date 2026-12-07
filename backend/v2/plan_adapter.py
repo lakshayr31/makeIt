@@ -6,6 +6,11 @@ from v2.schema import (
 )
 from v2.shipped import GENERATE_SOURCES, mentions_button
 
+# Fallbacks when the directors name nothing usable; each is the shipped designer's own default.
+DEFAULT_STYLE_AD_INDEX = 6  # the 7th real Xero ad; matches designer.style_ad_for
+DEFAULT_BLOOM_COLOUR = "blue"  # for a colour the bloom does not come in; matches designer.compose_inputs
+DEFAULT_LOGO_INDEX = 1  # logos.json's 2nd logo for an unknown logo number; matches designer.compose_inputs
+
 
 def _ids(file: str, nums: list | None) -> list[str]:
     return [entry["id"] for x in nums or [] if (entry := designer.pick(file, x))]
@@ -27,7 +32,7 @@ def _style_ad(background: dict) -> str:
     for x in background.get("closest_xero_ads") or []:
         if str(x).isdigit() and 0 < int(x) <= len(refs):
             return refs[int(x) - 1].stem
-    return refs[6].stem
+    return refs[DEFAULT_STYLE_AD_INDEX].stem
 
 
 def _bloom(pick: dict, notes: list[str]) -> BloomChoice | None:
@@ -36,8 +41,8 @@ def _bloom(pick: dict, notes: list[str]) -> BloomChoice | None:
         return None
     colour, role = pick.get("colour"), pick.get("role")
     if colour not in entry.get("colours_available", []):
-        notes.append(f"{entry['id']} colour → blue")
-        colour = "blue"
+        notes.append(f"{entry['id']} colour → {DEFAULT_BLOOM_COLOUR}")
+        colour = DEFAULT_BLOOM_COLOUR
     return BloomChoice(asset_id=entry["id"], colour=colour,
                        role=role if role in BLOOM_ROLES else BLOOM_ROLES[-1])
 
@@ -68,7 +73,7 @@ def plan_from_directors(background: dict, highlights: dict, n: int) -> Plan:
         bg = designer.pick("backgrounds.json", raw.get("background"))
         logo = designer.pick("logos.json", raw.get("logo"))
         if not logo:
-            logo = designer.load("logos.json")[1]
+            logo = designer.load("logos.json")[DEFAULT_LOGO_INDEX]
             notes.append(f"Version {i + 1} logo → {logo['id']}")
         versions.append(VersionPlan(
             background_id=bg["id"] if bg else None, bloom=_bloom(raw.get("bloom") or {}, notes), logo_id=logo["id"],

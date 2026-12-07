@@ -1,5 +1,6 @@
 """Which provider and model each step uses, from backend/models.json (docs/v2/tdd.md §4.1)."""
 
+import functools
 import json
 import os
 from dataclasses import dataclass, field
@@ -37,6 +38,13 @@ class Registry:
         if steps.get("layers", {}).get("kind") == "image" and steps.get("layers_text", {}).get("kind") != "chat":
             raise ValueError("layers needs a layers_text chat model")
         return cls(config)
+
+    @classmethod
+    @functools.cache
+    def shared(cls) -> "Registry":
+        """The process's one registry, so every run reuses its cached clients instead of opening new ones.
+        models.json is read on first use; restart the server to pick up an edit."""
+        return cls.load()
 
     def route(self, step: str, kind: CallKind, settings: RunSettings) -> Route:
         """Raises hook.RouteMissing when the step has no model of that kind."""

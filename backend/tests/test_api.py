@@ -439,3 +439,18 @@ def test_create_size_limit_counts_decoded_bytes(client, pipeline, monkeypatch):
         image = "data:image/png;base64," + base64.b64encode(b"a" * size).decode("ascii")
         assert client.post("/api/runs", json={"image": image, "settings": {}}).status_code == status
     pipeline.create.assert_awaited_once_with(b"aaaaa", "png", "", RunSettings())
+
+
+def test_create_rejects_unreadable_image_with_422(tmp_path):
+    from v2.pipeline import Pipeline
+    from v2.store import RunStore
+
+    store = RunStore(tmp_path / "v2runs")
+    app = FastAPI()
+    app.include_router(api.make_router(store, Pipeline(store), FakeRegistry()))
+    image = "data:image/png;base64," + base64.b64encode(b"not an image").decode("ascii")
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/runs", json={"image": image, "settings": {}})
+    assert response.status_code == 422
+    assert response.json() == {"detail": "This file is not a readable image"}
+    assert store.list() == []

@@ -49,7 +49,8 @@ class ModelGateway(Protocol):
 
     async def image_edit(self, images: list[tuple[str, Any]], prompt: str, *, size: str,
                          background: str | None = None, timeout: float | None = None) -> Any:
-        """One image-edit call, one attempt. images: (name, PIL.Image) pairs.
+        """One image-edit call. images: (name, PIL.Image) pairs. A live call may retry inside the SDK
+        (models.json params.max_retries: 2 for picture/compose, 0 for layers, which has its own loop).
         background: "transparent" for cut-outs. Returns a PIL.Image."""
         ...
 

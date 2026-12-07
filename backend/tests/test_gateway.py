@@ -17,7 +17,7 @@ from review.run_flat import review_flat
 from v2 import hook, replay
 from v2.gateway import BadReply, Gateway, LiveProvider
 from v2.registry import Registry
-from v2.schema import Artifact, RunSettings
+from v2.schema import Artifact, RunRecord, RunSettings
 
 
 class SavedArtifacts:
@@ -172,7 +172,7 @@ async def test_breaker_and_review_through_gateway(gateway, tmp_path):
     assert len(review_calls) == 2 and {call.step for call in review_calls} == {"review"}
     image_call = next(call for call in layer_calls if call.params.get("background") == "transparent")
     assert image_call.params == {"background": "transparent", "size": "64x64", "quality": "medium",
-                                 "timeout": breaker.CALL_TIMEOUT}
+                                 "timeout": breaker.CALL_TIMEOUT, "max_retries": 0}
     assert image_call.cost_usd == 0.05
     assert [a.label for a in image_call.inputs] == ["ad", "prompt"]
     assert image_call.outputs[0].kind == "image"
@@ -218,7 +218,7 @@ def test_registry_status_and_route_without_credentials(monkeypatch):
     settings = RunSettings(quality="high", image_model=registry.image_models()[-1])
     route = registry.route("picture", "image", settings)
     assert route.model == settings.image_model
-    assert route.params == {"quality": "high"}
+    assert route.params == {"quality": "high", "max_retries": 2}
     assert registry.price(route, None, None) == 0.2
 
 
@@ -295,3 +295,27 @@ async def test_replay_calls_record_provider_and_live_estimate(tmp_path, monkeypa
     assert (call.provider, call.replayed, call.model) == ("replay", True, settings.image_model)
     assert call.cost_usd == 0.02
     assert call.tokens_in is None and call.tokens_out is None
+
+
+@pytest.mark.parametrize(("step", "retries"), [("picture", 2), ("compose", 2), ("layers", 0)])
+async def test_live_image_retries_follow_models_json(monkeypatch, step, retries):
+    registry = Registry.load()
+    route = registry.route(step, "image", RunSettings())
+    buf = BytesIO()
+    Image.new("RGB", (20, 20)).save(buf, "PNG")
+    response = SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(buf.getvalue()))], usage=None)
+    client = Mock()
+    client.with_options.return_value.images.edit = AsyncMock(return_value=response)
+    monkeypatch.setattr(registry, "client", Mock(return_value=client))
+    await LiveProvider(registry).image_edit(route, [("ad", Image.new("RGB", (20, 20)))], "Draw", "20x20", None, None)
+    assert client.with_options.call_args.kwargs["max_retries"] == retries
+
+
+def test_toolkits_share_one_registry():
+    from v2.toolkit import make_toolkit
+
+    run = RunRecord(id="run", created_at=1, updated_at=1, settings=RunSettings(),
+                    source=Artifact(name="upload.png", url="/generated/upload.png", kind="image"))
+    store = SimpleNamespace(artifacts=lambda run_id: SavedArtifacts())
+    assert make_toolkit(run, store).gateway.registry is make_toolkit(run, store).gateway.registry
+    assert Registry.load() is not Registry.load()

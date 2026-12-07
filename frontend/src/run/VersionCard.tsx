@@ -27,7 +27,7 @@ export interface VersionCardProps {
 }
 
 export function VersionCard({ run, version, onOpenStep, onRedo, onAdjust, onChangePlan, onUse }: VersionCardProps) {
-  const [pick, setPick] = useState<{ current: number; attempt: number } | null>(null)
+  const [pick, setPick] = useState<{ currentWhenPicked: number; attempt: number } | null>(null)
   const [adjust, setAdjust] = useState<{ attempt: number; text: string } | null>(null)
   const [actionPending, setActionPending] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -39,6 +39,9 @@ export function VersionCard({ run, version, onOpenStep, onRedo, onAdjust, onChan
   if (adjust && adjust.attempt !== shown?.n) setAdjust(null)
 
   const busy = isBusy(version)
+  // `disabled` blocks starting another action: core work is in flight on this version, or this card's own request
+  // has not returned yet. `making` drives the placeholder spinner, so it ignores a pending click (nothing is drawn yet)
+  // but also covers no try yet and a shown try still running after its core steps.
   const disabled = busy || actionPending
   const making = busy || !shown || shown.status === 'running'
   const runningLabel = shown?.steps.find((step) => step.status === 'running' && CORE_STEPS.includes(step.id))?.label
@@ -105,7 +108,7 @@ export function VersionCard({ run, version, onOpenStep, onRedo, onAdjust, onChan
                   aria-label={current ? `${hint} · current` : hint}
                   aria-pressed={attempt.n === shown.n}
                   data-current={current}
-                  onClick={() => setPick({ current: version.current, attempt: attempt.n })}
+                  onClick={() => setPick({ currentWhenPicked: version.current, attempt: attempt.n })}
                 >
                   {attempt.image ? <img src={attempt.image.url} alt="" /> : <ImageIcon size={16} aria-hidden="true" />}
                 </button>

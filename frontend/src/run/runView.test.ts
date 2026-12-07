@@ -123,6 +123,17 @@ describe('timeline', () => {
     expect(resolveStep(run, tryGroup.rows[0].ref)).toBe(running)
   })
 
+  it("names and links each version by its own index, not its place in the list", () => {
+    const failed = attempt(1, { status: 'error', steps: [step({ status: 'error', error: 'Compose failed' })] })
+    const original = plan(versionPlan('First draft'), versionPlan('Second draft'))
+    const run = record({ status: 'error', plan: original, versions: [version(1, 1, failed)] })
+    const view = runView(run, now)
+    expect(view.banner?.text).toBe('Version 2: Compose failed')
+    expect(view.groups[1].title).toBe('Version 2 · try 1')
+    expect(view.groups[1].rows[0].ref).toEqual({ kind: 'attempt', version: 1, attempt: 1, stepId: 'compose' })
+    expect(summaryPlan(run)?.versions).toEqual([original.versions[0], failed.plan])
+  })
+
   it('keeps the cost, detail and visible error on a failed row', () => {
     const failed = step({ status: 'error', secs: 2, calls: [call(0.04), call(null)], detail: 'High detail', error: 'Image unavailable' })
     expect(runView(record({ steps: [failed] }), now).groups[0].rows[0]).toMatchObject({

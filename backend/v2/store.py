@@ -98,7 +98,8 @@ def fail_in_flight(rec: RunRecord, message: str = STOPPED) -> None:
 def _fail_attempt_steps(attempt: Attempt, message: str) -> None:
     for step in attempt.steps:
         trailing = attempt.status == "done" and step.id in _TRAILING_STEPS
-        # Resume starts core work, so it cannot pick up a pending step on a finished try.
+        # A pending trailing step on a finished try has lost the task that would run it; Stopped lets
+        # Resume set it back to pending and start it again.
         if step.status == "running" or (trailing and step.status == "pending"):
             step.status, step.error = "error", message
             if trailing and attempt.layers == "pending":
@@ -284,8 +285,12 @@ class RunStore:
         return _RunArtifactSink(self.root, run_id)
 
     def hidden_design_ids(self) -> set[str]:
+        """Designs of a version's other published tries are hidden from /api/designs so each version
+        appears once. The listed one is the current try's design, or the latest published try's when
+        the current try has none (e.g. it is still running or failed)."""
         hidden: set[str] = set()
-        for rec in self._runs.values():
+        # A snapshot: /api/designs calls this from a worker thread while the event loop may add runs.
+        for rec in list(self._runs.values()):
             for version in rec.versions:
                 published = [attempt for attempt in version.attempts if attempt.design_id]
                 listed = _current_attempt(version)
@@ -297,6 +302,8 @@ class RunStore:
         return hidden
 
     def _remember(self, rec: RunRecord) -> None:
+        """Keep rec as the run's latest record. Wake every watcher of this run by setting its current
+        event, then give new waiters a fresh one; the per-run lock is created once, on first sight."""
         self._runs[rec.id] = rec
         if rec.id in self._events:
             self._events[rec.id].set()

@@ -34,7 +34,8 @@ class BadReply(ValueError):
 
 
 class LiveProvider:
-    """Sends one request to the configured service for each gateway attempt."""
+    """Sends each gateway call to the configured service. Chat calls never retry inside the SDK (their call
+    sites retry); image calls retry as many times as the step's models.json params.max_retries says."""
 
     def __init__(self, registry: Registry) -> None:
         self.registry = registry
@@ -62,7 +63,7 @@ class LiveProvider:
             buf = BytesIO()
             image.save(buf, "PNG")
             files.append((f"{name}.png", buf.getvalue(), "image/png"))
-        options = {"max_retries": 0}
+        options = {"max_retries": route.params.get("max_retries", 0)}
         effective_timeout = timeout if timeout is not None else route.params.get("timeout")
         if effective_timeout is not None:
             options["timeout"] = effective_timeout
@@ -97,7 +98,7 @@ class Gateway:
 
     async def chat_json(self, messages: list[dict], *, timeout: float | None = None,
                         model_hint: str = "flash") -> dict:
-        async with self._attempt("chat", timeout, model_hint=model_hint) as (route, call):
+        async with self._recorded_call("chat", timeout, model_hint=model_hint) as (route, call):
             saved_messages = await self._save_message_images(messages, call)
             call.inputs.append(await self.artifacts.save(saved_messages, "json", "messages"))
             reply, usage = await self.provider.chat_json(route, messages, timeout)
@@ -108,7 +109,7 @@ class Gateway:
 
     async def image_edit(self, images: list[tuple[str, Any]], prompt: str, *, size: str,
                          background: str | None = None, timeout: float | None = None) -> Any:
-        async with self._attempt("image", timeout, size=size, background=background) as (route, call):
+        async with self._recorded_call("image", timeout, size=size, background=background) as (route, call):
             for name, image in images:
                 call.inputs.append(await self.artifacts.save(image, "image", name))
             call.inputs.append(await self.artifacts.save(prompt, "text", "prompt"))
@@ -119,7 +120,8 @@ class Gateway:
             return image
 
     @asynccontextmanager
-    async def _attempt(self, kind: CallKind, timeout: float | None, **params: Any) -> AsyncIterator[tuple[Route, ModelCall]]:
+    async def _recorded_call(self, kind: CallKind, timeout: float | None,
+                             **params: Any) -> AsyncIterator[tuple[Route, ModelCall]]:
         scope = hook.current()
         if scope is None:
             raise hook.ScopeMissing("A model call has no step scope")

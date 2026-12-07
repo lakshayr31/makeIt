@@ -473,3 +473,93 @@ async def test_replay_recording_end_to_end(run_store, monkeypatch, recording_id,
             assert output.size == original.size == design.size
             assert ImageChops.difference(output.convert("RGB"), original.convert("RGB")).getbbox()
             assert not ImageChops.difference(output.convert("RGB"), design.convert("RGB")).getbbox()
+
+
+async def restart(runs):
+    """Simulate a server restart: stop every task, reload the store from disk, start a new pipeline."""
+    await cancel_pipeline(runs.pipe)
+    runs.store = RunStore(runs.store.root)
+    runs.store.load_all()
+    runs.pipe = runs.new_pipeline()
+    return runs.store
+
+
+async def test_redo_on_stopped_run_starts_the_new_try(runs):
+    entered = asyncio.Event()
+    original = runs.script.answers["compose"]
+
+    async def blocked(scope):
+        entered.set()
+        await asyncio.Event().wait()
+
+    runs.script.answers["compose"] = blocked
+    run = await runs.create(mode="auto")
+    await wait_event(entered)
+    stopped = (await restart(runs)).get(run.id)
+    assert stopped.status == "interrupted"
+    assert [attempt_of(stopped, v, 1).status for v in range(2)] == ["error", "error"]
+    runs.script.answers["compose"] = original
+    assert await runs.pipe.redo(run.id, 0, "compose") == 2
+    settled = await runs.wait(run.id, lambda r: r.status not in ("running", "interrupted"))
+    redraw = attempt_of(settled, 0, 2)
+    assert redraw.status == "done"
+    assert [s.status for s in redraw.steps] == ["done"] * 5
+    assert settled.error is None
+    # Version 2 keeps its stopped try, so the run offers Retry for it.
+    assert settled.status == "error"
+    assert settled.versions[1] == stopped.versions[1]
+
+
+async def test_redraw_of_an_adjusted_try_reuses_its_picture(runs):
+    run = await runs.create(mode="auto", versions=1)
+    first = await runs.wait(run.id, "done")
+    await runs.pipe.redo(run.id, 0, "adjust", instruction="Make the button pink")
+    adjusted = await runs.wait(run.id, lambda r: r.status == "done" and r.versions[0].current == 2)
+    assert attempt_of(adjusted, 0, 2).picture is None
+    assert await runs.pipe.redo(run.id, 0, "compose", based_on=2) == 3
+    done = await runs.wait(run.id, lambda r: r.status == "done" and r.versions[0].current == 3)
+    redraw = attempt_of(done, 0, 3)
+    assert step(redraw, "picture").detail == "reused try 1"
+    assert redraw.picture == attempt_of(first, 0, 1).picture
+    picture_calls = [c for a in done.versions[0].attempts for s in a.steps for c in s.calls if c.purpose == "picture"]
+    assert len(picture_calls) == 1
+
+
+async def test_resume_reruns_stopped_layers_on_a_finished_try(runs):
+    split_entered = asyncio.Event()
+
+    async def hold(scope):
+        split_entered.set()
+        await asyncio.Event().wait()
+
+    runs.split_gate = hold
+    run = await runs.create(mode="auto", versions=1)
+    await wait_event(split_entered)
+    await runs.wait(run.id, lambda r: step(attempt_of(r, 0, 1), "review").status == "done")
+    stopped = (await restart(runs)).get(run.id)
+    a1 = attempt_of(stopped, 0, 1)
+    assert stopped.status == "interrupted"
+    assert a1.status == "done" and a1.layers == "failed"
+    assert step(a1, "layers").error == STOPPED
+
+    # Resume runs layers again; a second restart while it runs stops it again.
+    split_entered.clear()
+    await runs.pipe.retry(run.id)
+    await wait_event(split_entered)
+    again = (await restart(runs)).get(run.id)
+    assert again.status == "interrupted"
+    assert attempt_of(again, 0, 1).layers == "failed"
+    assert step(attempt_of(again, 0, 1), "layers").error == STOPPED
+
+    runs.split_gate = None
+    await runs.pipe.retry(run.id)
+    done = await runs.wait(run.id, "done")
+    resumed = attempt_of(done, 0, 1)
+    assert [a.n for a in done.versions[0].attempts] == [1]
+    assert resumed.layers == "ready"
+    assert (step(resumed, "layers").status, step(resumed, "layers").error) == ("done", None)
+    assert [c.error for c in step(resumed, "layers").calls] == [None]
+    assert len(step(resumed, "compose").calls) == 1
+    assert step(resumed, "review") == step(a1, "review")
+    record = json.loads((config.DESIGNS_DIR / f"{resumed.design_id}.json").read_text())
+    assert record["layout"]["layers"] == [{"id": "plate"}]

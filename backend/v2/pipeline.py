@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 import config
 import designer
@@ -19,14 +19,15 @@ from v2.plan_adapter import director_text, plan_from_directors
 from v2.ports import Conflict, RunStorePort
 from v2.replay import Recording, list_recordings
 from v2.schema import (
-    ATTEMPT_STEPS, RUN_STEPS, AdText, Artifact, Attempt, BloomChoice, ModelCall, PictureChoice, Plan, RedoFrom,
-    Review, RunRecord, RunSettings, StepRecord, StepStatus, VersionPlan, VersionRecord,
+    ATTEMPT_STEPS, RUN_STEPS, STOPPED, AdText, Artifact, Attempt, BloomChoice, ModelCall, PictureChoice, Plan,
+    RedoFrom, Review, RunRecord, RunSettings, StepRecord, StepStatus, VersionPlan, VersionRecord,
 )
 from v2.store import fail_in_flight
 from v2.toolkit import Toolkit, make_toolkit
 
 _log = logging.getLogger(__name__)
 _CORE = ("picture", "compose", "publish")
+_TRAILING = ("review", "layers")
 _IN_FLIGHT = ("pending", "running")
 ADJUST = "This is a finished Xero ad. Keep everything in it exactly the same; change only this: {instruction}"
 
@@ -81,12 +82,23 @@ def _new_try(version: VersionRecord, plan: VersionPlan, from_step: RedoFrom = "p
     return attempt
 
 
-def _approve(rec: RunRecord, status: StepStatus) -> None:
-    _finish(_step(rec, "plan_review"), status)
+def _close_plan_review(rec: RunRecord, review_status: StepStatus) -> None:
+    """Close the plan-review step (done when approved, skipped in auto mode) and create every version
+    with its first try."""
+    _finish(_step(rec, "plan_review"), review_status)
     for i, plan in enumerate(rec.plan.versions):
         version = VersionRecord(index=i)
         _new_try(version, plan)
         rec.versions.append(version)
+
+
+def _resume_stopped_trailing_steps(attempt: Attempt) -> None:
+    """Set a finished try's Brand check / Editable layers that a restart stopped back to pending."""
+    for step in attempt.steps:
+        if step.id in _TRAILING and step.error == STOPPED:
+            step.status, step.error = "pending", None
+            if step.id == "layers":
+                attempt.layers = "pending"
 
 
 def _error(err: BaseException) -> str:
@@ -97,9 +109,16 @@ def _asset_path(artifact: Artifact) -> Path:
     return config.GENERATED_DIR / artifact.url.removeprefix("/generated/")
 
 
+class UnreadableImage(ValueError):
+    """The uploaded ad's bytes are not an image Pillow can open (the API answers 422)."""
+
+
 def _uploaded_image(data: bytes) -> Image.Image:
-    with Image.open(BytesIO(data)) as image:
-        return image.convert("RGBA")
+    try:
+        with Image.open(BytesIO(data)) as image:
+            return image.convert("RGBA")
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as err:
+        raise UnreadableImage("This file is not a readable image") from err
 
 
 def _read_image(artifact: Artifact) -> Image.Image:
@@ -138,6 +157,11 @@ def replay_slot(rec: RunRecord, v: int, n: int, recording: Recording | None = No
     while attempt.from_step == "adjust" and attempt.based_on is not None:
         attempt = attempt_of(rec, v, attempt.based_on)
     return (recording or Recording(rec.settings.replay)).slot(v, attempt.n)
+
+
+def _trailing_slot(rec: RunRecord, v: int, n: int, tk: Toolkit) -> int:
+    """Which recorded version answers a try's Brand check and Editable layers (the version index when live)."""
+    return replay_slot(rec, v, n, tk.recording) if tk.recording is not None else v
 
 
 def changes_note(vp: VersionPlan, base_vp: VersionPlan, instruction: str | None) -> str:
@@ -188,7 +212,9 @@ class Pipeline:
         self.toolkit_factory = toolkit_factory or make_toolkit
         self._loops: dict[str, asyncio.Task] = {}
         self._dirty: set[str] = set()
-        self._tries: dict[tuple[str, int, int], asyncio.Task] = {}
+        # (run_id, version, try) for a whole try; (run_id, version, try, "trailing") for a resumed
+        # Brand check / Editable layers on a finished try.
+        self._tries: dict[tuple[str, int, int] | tuple[str, int, int, str], asyncio.Task] = {}
         self._grids_lock = asyncio.Lock()
 
     def _spawn(self, run_id: str, work: Callable[..., Awaitable[None]], *args: Any) -> asyncio.Task:
@@ -230,7 +256,8 @@ class Pipeline:
                 await self._plan(run_id, tk)
                 continue
             questions = _step(rec, "questions")
-            if questions.status not in ("done", "skipped") and rec.plan and rec.plan.answers is not None:
+            answers_received = rec.plan is not None and rec.plan.answers is not None
+            if answers_received and questions.status not in ("done", "skipped"):
                 await self._rewrite_copy(run_id)
                 continue
             if questions.status == "waiting":
@@ -239,19 +266,30 @@ class Pipeline:
                 if rec.settings.mode == "guided":
                     await self.store.update(run_id, lambda r: _finish(_step(r, "plan_review"), "waiting"))
                     return
-                await self.store.update(run_id, lambda r: _approve(r, "skipped"))
+                await self.store.update(run_id, lambda r: _close_plan_review(r, "skipped"))
                 continue
-            for version in rec.versions:
-                for attempt in version.attempts:
-                    key = (run_id, version.index, attempt.n)
-                    if key not in self._tries and any(
-                        step.id in _CORE and step.status == "pending" for step in attempt.steps
-                    ):
-                        task = self._spawn(run_id, self._run_try, version.index, attempt.n)
-                        self._tries[key] = task
-                        task.add_done_callback(lambda _, key=key: self._tries.pop(key))
+            self._start_pending_tries(run_id, rec)
             if run_id not in self._dirty:
                 return
+
+    def _start_pending_tries(self, run_id: str, rec: RunRecord) -> None:
+        """Start one task per try with pending core steps, and one per finished try whose Brand check
+        or Editable layers Resume set back to pending. A key already in _tries is never started twice."""
+        for version in rec.versions:
+            for attempt in version.attempts:
+                v, n = version.index, attempt.n
+                pending = {step.id for step in attempt.steps if step.status == "pending"}
+                if pending & set(_CORE):
+                    self._start_try_task((run_id, v, n), self._run_try, v, n)
+                elif attempt.status == "done" and pending & set(_TRAILING):
+                    self._start_try_task((run_id, v, n, "trailing"), self._resume_trailing, v, n)
+
+    def _start_try_task(self, key: tuple, work: Callable[..., Awaitable[None]], v: int, n: int) -> None:
+        if key in self._tries:
+            return
+        task = self._spawn(key[0], work, v, n)
+        self._tries[key] = task
+        task.add_done_callback(lambda _: self._tries.pop(key))
 
     async def create(self, image: bytes | None, ext: str, brief: str, settings: RunSettings) -> RunRecord:
         if settings.replay is not None:
@@ -291,11 +329,12 @@ class Pipeline:
             async with self._grids_lock:
                 grids = await asyncio.to_thread(designer.grids)
             ref = await asyncio.to_thread(designer.flat, _asset_path(rec.source))
-            n = rec.settings.versions
+            version_count = rec.settings.versions
             sink = self._sink(run_id, "plan")
             # Let both director calls finish recording before the step can fail and be retried.
             bg, hi = await asyncio.gather(
-                hook.scoped("plan.background", "director", sink, designer.background_director, ref, grids, n),
+                hook.scoped("plan.background", "director", sink, designer.background_director, ref, grids,
+                            version_count),
                 hook.scoped("plan.highlights", "director", sink, designer.highlights_director,
                             ref, grids, [rec.brief] if rec.brief.strip() else []),
                 return_exceptions=True,
@@ -303,7 +342,7 @@ class Pipeline:
             for result in (bg, hi):
                 if isinstance(result, BaseException):
                     raise result
-            plan = plan_from_directors(bg, hi, n)
+            plan = plan_from_directors(bg, hi, version_count)
             size = designer.canvas_size(ref)
             output = await self.store.artifacts(run_id).save(plan.model_dump(), "json", "plan", "plan")
         except Exception as err:
@@ -312,7 +351,7 @@ class Pipeline:
 
         def mutate(r: RunRecord) -> None:
             r.plan, r.size = plan, size
-            _finish(_step(r, "plan"), detail=f"{n} versions · {size}", output=output)
+            _finish(_step(r, "plan"), detail=f"{version_count} versions · {size}", output=output)
             questions = len(plan.questions)
             _finish(_step(r, "questions"), "waiting" if questions else "skipped",
                     f"{questions} questions" if questions else "")
@@ -372,7 +411,7 @@ class Pipeline:
         def mutate(rec: RunRecord) -> None:
             if _step(rec, "plan_review").status != "waiting":
                 raise Conflict("This ad set is not waiting for approval")
-            _approve(rec, "done")
+            _close_plan_review(rec, "done")
 
         saved = await self.store.update(run_id, mutate)
         self.kick(run_id)
@@ -389,6 +428,10 @@ class Pipeline:
                 raise Conflict("New picture is only available for a generated picture")
             if from_step == "adjust" and (base.image is None or not (instruction or "").strip()):
                 raise Conflict("Adjust needs a finished ad and an instruction")
+            # A stopped run never advances; clear the stop so this try runs. Other versions keep their
+            # stopped tries, and a version whose current try failed still leaves the run in "error" (Retry).
+            if rec.error == STOPPED:
+                rec.error = None
             _new_try(target, plan or base.plan, from_step, instruction=instruction, based_on=base.n)
 
         saved = await self.store.update(run_id, mutate)
@@ -412,10 +455,12 @@ class Pipeline:
                 if step.status == "error":
                     step.status, step.error = "pending", None
             for version in rec.versions:
-                failed = attempt_of(rec, version.index, version.current)
-                if failed.status == "error":
-                    source = "compose" if failed.picture else failed.from_step
-                    _new_try(version, failed.plan, source, instruction=failed.instruction, based_on=failed.n)
+                current = attempt_of(rec, version.index, version.current)
+                if current.status == "error":
+                    redo_from = "compose" if current.picture else current.from_step
+                    _new_try(version, current.plan, redo_from, instruction=current.instruction, based_on=current.n)
+                elif current.status == "done":
+                    _resume_stopped_trailing_steps(current)
 
         saved = await self.store.update(run_id, mutate)
         self.kick(run_id)
@@ -424,10 +469,17 @@ class Pipeline:
     async def _picture(self, rec: RunRecord, v: int, attempt: Attempt, base: Attempt | None, note: str) -> None:
         run_id, n = rec.id, attempt.n
         picture, status, detail = None, "done", ""
+        # An Adjust try keeps no picture of its own; look through it to the try it adjusted.
+        while base is not None and base.picture is None and base.from_step == "adjust" and base.based_on is not None:
+            base = attempt_of(rec, v, base.based_on)
+        # Redraw keeps the picture; Change choices keeps it when the picture choice is unchanged.
+        reuses_base_picture = base is not None and base.picture is not None and (
+            attempt.from_step == "compose"
+            or (attempt.from_step == "plan" and base.plan.picture == attempt.plan.picture)
+        )
         if attempt.from_step == "adjust" or attempt.plan.picture.source == "none":
             status, detail = "skipped", "not needed"
-        elif base and base.picture and (attempt.from_step == "compose" or
-                                         (attempt.from_step == "plan" and base.plan.picture == attempt.plan.picture)):
+        elif reuses_base_picture:
             picture, detail = base.picture, f"reused try {base.n}"
         else:
             ref = await asyncio.to_thread(designer.flat, _asset_path(rec.source))
@@ -516,12 +568,34 @@ class Pipeline:
             await self._fail_try(run_id, v, n, step_id, err)
             return
 
-        slot = replay_slot(rec, v, n, tk.recording) if tk.recording is not None else v
+        slot = _trailing_slot(rec, v, n, tk)
         lock = asyncio.Lock()
         await asyncio.gather(
             self._trailing_step(rec, v, attempt, tk, design_id, slot, note, lock, "review"),
             self._trailing_step(rec, v, attempt, tk, design_id, slot, note, lock, "layers"),
         )
+
+    async def _resume_trailing(self, run_id: str, v: int, n: int, tk: Toolkit) -> None:
+        """Run again the Brand check / Editable layers that Resume set back to pending on a finished try."""
+        rec = self.store.get(run_id)
+        step_ids = [step.id for step in attempt_of(rec, v, n).steps if step.id in _TRAILING and step.status == "pending"]
+        if not step_ids:
+            return
+
+        def start(r: RunRecord) -> None:
+            for step_id in step_ids:
+                _start(_step(r, step_id, v, n))
+
+        rec = await self.store.update(run_id, start)
+        attempt = attempt_of(rec, v, n)
+        base = attempt_of(rec, v, attempt.based_on) if attempt.based_on is not None else None
+        note = await asyncio.to_thread(_try_note, rec, v, attempt, base)
+        slot = _trailing_slot(rec, v, n, tk)
+        lock = asyncio.Lock()
+        await asyncio.gather(*(
+            self._trailing_step(rec, v, attempt, tk, attempt.design_id, slot, note, lock, step_id)
+            for step_id in step_ids
+        ))
 
     async def _trailing_step(self, rec: RunRecord, v: int, attempt: Attempt, tk: Toolkit, design_id: str,
                              slot: int, note: str, lock: asyncio.Lock, step_id: str) -> None:

@@ -441,3 +441,19 @@ async def test_artifacts_encode_uploads_text_and_json(tmp_path):
     for kind, data in [("text", b"bytes"), ("json", "text"), ("image", 1)]:
         with pytest.raises(TypeError):
             await sink.save(data, kind, "bad input")
+
+
+def test_hidden_design_ids_while_a_run_is_added(tmp_path):
+    store = RunStore(tmp_path)
+
+    class AddsARun:
+        """Stands in for the event loop adding a run while a worker thread lists designs."""
+
+        @property
+        def versions(self):
+            store._runs["added"] = _record("added")
+            return []
+
+    store._runs["adds"] = AddsARun()
+    store._runs["done"] = _record("done")
+    assert store.hidden_design_ids() == set()

@@ -78,7 +78,7 @@ describe('version card', () => {
     const first = attempt(1)
     const second = attempt(2)
     const third = attempt(3, { status: 'running' })
-    const pick = { current: 2, attempt: 1 }
+    const pick = { currentWhenPicked: 2, attempt: 1 }
     const previous = version(2, first, second)
     const updated = version(3, first, second, third)
     expect(shownAttempt(previous, pickForCurrent(previous, pick))).toBe(first)

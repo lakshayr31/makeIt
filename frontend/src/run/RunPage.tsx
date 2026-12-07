@@ -62,23 +62,23 @@ interface PlanEditorProps {
 function PlanEditor({ initialPlan, catalog, focusVersion, onCancel, onSave }: PlanEditorProps) {
   // This editor remounts on entry so streamed snapshots cannot replace unsaved edits.
   const [draft, setDraft] = useState(initialPlan)
-  const [errors, setErrors] = useState<PlanError[]>([])
+  const [fieldErrors, setFieldErrors] = useState<PlanError[]>([])
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   function change(plan: Plan) {
     setDraft(plan)
-    setErrors([])
-    setError(null)
+    setFieldErrors([])
+    setSaveError(null)
   }
 
   async function submit() {
     setSubmitting(true)
-    setError(null)
+    setSaveError(null)
     try {
-      setErrors(await onSave(draft))
+      setFieldErrors(await onSave(draft))
     } catch (error) {
-      setError(requestError(error))
+      setSaveError(requestError(error))
     } finally {
       setSubmitting(false)
     }
@@ -86,9 +86,9 @@ function PlanEditor({ initialPlan, catalog, focusVersion, onCancel, onSave }: Pl
 
   return (
     <>
-      {error && <p className="run-error" role="alert">{error}</p>}
+      {saveError && <p className="run-error" role="alert">{saveError}</p>}
       <PlanBoard
-        plan={draft} catalog={catalog} editable focusVersion={focusVersion} errors={errors}
+        plan={draft} catalog={catalog} editable focusVersion={focusVersion} errors={fieldErrors}
         onChange={change} onSubmit={submit} onCancel={onCancel} submitting={submitting}
       />
     </>
@@ -170,13 +170,13 @@ function RunResults({ run, catalog, onOpenStep, onNotice }: RunResultsProps) {
         </details>
       )}
       <div className="run-versions">
-        {run.versions.map((version, index) => (
+        {run.versions.map((version) => (
           <VersionCard
             key={version.index} run={run} version={version} onOpenStep={onOpenStep}
-            onRedo={(from, basedOn) => cardAction(() => redoVersion(run.id, index, from, { basedOn }))}
-            onAdjust={(instruction, basedOn) => cardAction(() => redoVersion(run.id, index, 'adjust', { instruction, basedOn }))}
-            onUse={(attempt) => cardAction(async () => { await useAttempt(run.id, index, attempt) })}
-            onChangePlan={(basedOn) => changeChoices(index, basedOn)}
+            onRedo={(from, basedOn) => cardAction(() => redoVersion(run.id, version.index, from, { basedOn }))}
+            onAdjust={(instruction, basedOn) => cardAction(() => redoVersion(run.id, version.index, 'adjust', { instruction, basedOn }))}
+            onUse={(attempt) => cardAction(async () => { await useAttempt(run.id, version.index, attempt) })}
+            onChangePlan={(basedOn) => changeChoices(version.index, basedOn)}
           />
         ))}
       </div>

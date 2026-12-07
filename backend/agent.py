@@ -54,6 +54,8 @@ async def complete_json(model: str, messages: list[dict], retries: int = 3,
 
     timeout: give up on a hung call after this many seconds and retry it (None = SDK default).
     """
+    # Inside a v2 run the gateway makes the call; this site's retry loop still applies, but NoRetry
+    # (replay miss, missing route) must not be retried.
     gw = hook.active()
     if gw is None:
         client, model_name = LLMS[model]

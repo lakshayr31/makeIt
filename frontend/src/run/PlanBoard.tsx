@@ -12,8 +12,7 @@ import { BLOOM_ROLES, MAX_CHARMS, MAX_PRODUCT_UI, MAX_VERSIONS } from './types'
 import type { AdText, BloomChoice, Catalog, CatalogItem, CatalogKind, PictureChoice, Plan, PlanError, VersionPlan } from './types'
 import './plan.css'
 
-/** The plan as a board: one column per version, one row per choice (docs/v2/tdd.md §6.2).
- *  CONTRACT STUB — owned by the fe-plan task, which replaces the body and keeps these props. */
+/** The plan as a board: one column per version, one row per choice (docs/v2/tdd.md §6.2). */
 export interface PlanBoardProps {
   plan: Plan
   catalog: Catalog | null
@@ -68,6 +67,8 @@ export function PlanBoard({
   const [picker, setPicker] = useState<PickerTarget | null>(null)
   const [serverErrors, setServerErrors] = useState(() => syncServerErrors(undefined, plan, errors))
   const nextServerErrors = syncServerErrors(serverErrors, plan, errors)
+  // Deliberate setState during render (derived-state sync): syncServerErrors returns the same object when nothing
+  // changed, so this guard fires once per new plan or errors and cannot loop.
   if (nextServerErrors !== serverErrors) setServerErrors(nextServerErrors)
 
   const focused = focusVersion !== undefined
@@ -76,8 +77,8 @@ export function PlanBoard({
   const shownErrors = editable ? visiblePlanErrors(plan, catalog, nextServerErrors.active, focusVersion) : []
   const lookErrors = errorsFor(shownErrors, 'style_ad', null)
   const footerErrors = shownErrors.filter((error) => error.version === null && !lookErrors.includes(error))
-  const canResize = editable && !focused
-  const canRemove = canResize && plan.versions.length > 1
+  const canEditWholePlan = editable && !focused
+  const canRemove = canEditWholePlan && plan.versions.length > 1
 
   return (
     <section className="plan-board" aria-label="Plan review">
@@ -87,7 +88,7 @@ export function PlanBoard({
           <AssetSlot
             id={plan.style_ad}
             item={findItem(catalog, 'references', plan.style_ad)}
-            onPick={canResize ? () => setPicker({ kind: 'references' }) : undefined}
+            onPick={canEditWholePlan ? () => setPicker({ kind: 'references' }) : undefined}
           />
           <Errors errors={lookErrors} />
         </div>
@@ -143,7 +144,7 @@ export function PlanBoard({
         <footer className="plan-footer">
           <Errors errors={footerErrors} />
           <div className="plan-footer-actions">
-            {canResize && plan.versions.length < MAX_VERSIONS && (
+            {canEditWholePlan && plan.versions.length < MAX_VERSIONS && (
               <button className="link-btn plan-link" type="button" onClick={() => onChange(addVersion(plan))}>
                 Add version
               </button>

@@ -16,6 +16,8 @@ from review.design import ROOT, crop_with_margin
 try:
     from v2 import hook
 except ImportError:
+    # The review CLIs run as `python -m review.<script>` from the repo root, where backend/ (and so
+    # v2) is not on sys.path. Then no v2 run can be active, and `except ()` below catches nothing.
     hook = None
 
 _NO_RETRY = hook.NoRetry if hook else ()
@@ -75,6 +77,8 @@ async def ask(system, parts):
         else:
             content.append({"type": "text", "text": f"Image `{p[0]}`:"})
             content.append({"type": "image_url", "image_url": {"url": b64(p[1])}})
+    # Inside a v2 run the gateway makes the call; this site's retry loop still applies, but NoRetry
+    # (replay miss, missing route) must not be retried.
     gw = hook.active() if hook else None
     messages = [
         {"role": "system", "content": system},

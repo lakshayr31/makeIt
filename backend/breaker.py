@@ -51,9 +51,12 @@ _client = image_client.with_options(timeout=CALL_TIMEOUT, max_retries=0)
 
 
 async def _edit(ad: Image.Image, prompt: str, transparent: bool) -> Image.Image:
+    # Inside a v2 run the gateway makes the call; this site's retry loop still applies, but NoRetry
+    # (replay miss, missing route) must not be retried.
     gw = hook.active()
     size = f"{ad.width}x{ad.height}"
     if gw is None:
+        # kwargs (and _client below) are used only on this non-gateway path.
         buf = io.BytesIO()
         ad.save(buf, "PNG")
         kwargs = {"model": IMAGE_MODEL, "image": [("ad.png", buf.getvalue(), "image/png")], "prompt": prompt,

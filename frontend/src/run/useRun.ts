@@ -47,7 +47,11 @@ export function useRun(id: string) {
       })
     }
 
+    // Both onLost's timer and the silence check call this, possibly while the other is mid-reconnect: close any
+    // open stream and drop any pending reconnect first, so at most one stream is ever open.
     function connect() {
+      unsubscribe()
+      window.clearTimeout(reconnectTimer)
       lastHeard = Date.now()
       unsubscribe = watchRun(id, receive, onLost)
     }
@@ -78,8 +82,6 @@ export function useRun(id: string) {
     connect()
     const silenceCheck = window.setInterval(() => {
       if (Date.now() - lastHeard < SILENT_MS) return
-      unsubscribe()
-      window.clearTimeout(reconnectTimer)
       connect()
     }, SILENCE_CHECK_MS)
     return () => {

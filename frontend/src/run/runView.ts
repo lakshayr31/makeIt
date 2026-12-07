@@ -43,11 +43,11 @@ function failureMessage(run: RunRecord): string {
   const runError = run.error ?? run.steps.find((step) => step.status === 'error')?.error
   if (runError != null) return runError
 
-  for (const [index, version] of run.versions.entries()) {
+  for (const version of run.versions) {
     const attempt = currentAttempt(version)
     if (attempt?.status !== 'error') continue
     const error = attempt.steps.find((step) => step.status === 'error')?.error
-    if (error != null) return `Version ${index + 1}: ${error}`
+    if (error != null) return `Version ${version.index + 1}: ${error}`
     break
   }
   return 'Could not finish the ad set.'
@@ -72,12 +72,12 @@ function timelineGroups(run: RunRecord, nowMs: number): TimelineGroup[] {
     title: null,
     rows: run.steps.map((step) => timelineRow(step, { kind: 'run', stepId: step.id }, nowMs)),
   }
-  const versions = run.versions.map((version, index) => {
+  const versions = run.versions.map((version) => {
     const attempt = currentAttempt(version)
     return {
-      title: `Version ${index + 1} · try ${attempt?.n ?? version.current}`,
+      title: `Version ${version.index + 1} · try ${attempt?.n ?? version.current}`,
       rows: attempt?.steps.map((step) => timelineRow(step, {
-        kind: 'attempt', version: index, attempt: attempt.n, stepId: step.id,
+        kind: 'attempt', version: version.index, attempt: attempt.n, stepId: step.id,
       }, nowMs)) ?? [],
     }
   })
@@ -103,9 +103,9 @@ export function runView(run: RunRecord, nowMs: number): RunView {
 export function summaryPlan(run: RunRecord): Plan | null {
   if (!run.plan) return null
   const versions = [...run.plan.versions]
-  run.versions.forEach((version, index) => {
+  run.versions.forEach((version) => {
     const attempt = currentAttempt(version)
-    if (attempt) versions[index] = attempt.plan
+    if (attempt) versions[version.index] = attempt.plan
   })
   return { ...run.plan, versions }
 }

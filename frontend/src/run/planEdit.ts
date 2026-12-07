@@ -57,6 +57,9 @@ export function unplacedErrors(errors: PlanError[], version: number): PlanError[
 
 type ServerErrorState = { plan: Plan; received?: PlanError[]; active: PlanError[] }
 
+/** Server errors stay shown until the plan is edited or new errors arrive (a different `received` array, even one
+ *  listing the same errors, replaces them). Returns `previous` itself when nothing changed, so callers can compare
+ *  by identity. */
 export function syncServerErrors(previous: ServerErrorState | undefined, plan: Plan, received?: PlanError[]): ServerErrorState {
   if (!previous || previous.received !== received) return { plan, received, active: received ?? [] }
   if (previous.plan !== plan) return { plan, received, active: [] }
@@ -86,7 +89,7 @@ function missingId(catalog: Catalog | null, kind: CatalogKind, id: string | null
 export function checkPlan(plan: Plan, catalog: Catalog | null): PlanError[] {
   const errors: PlanError[] = []
   if (!plan.versions.length || plan.versions.length > MAX_VERSIONS) {
-    errors.push({ version: null, field: 'versions', message: 'Keep 1 to 4 versions' })
+    errors.push({ version: null, field: 'versions', message: `Keep 1 to ${MAX_VERSIONS} versions` })
   }
   if (missingId(catalog, 'references', plan.style_ad)) {
     errors.push({ version: null, field: 'style_ad', message: 'Pick a look' })
@@ -113,16 +116,19 @@ function checkVersion(choice: VersionPlan, version: number, catalog: Catalog | n
   }
   if (picture.source === 'generate' && !picture.prompt?.trim()) report('picture.prompt', 'Describe the picture')
 
-  if (choice.product_ui_ids.length > MAX_PRODUCT_UI) report('product_ui_ids', 'At most 2 screens')
+  if (choice.product_ui_ids.length > MAX_PRODUCT_UI) report('product_ui_ids', `At most ${MAX_PRODUCT_UI} screens`)
   choice.product_ui_ids.forEach((id, index) => {
     if (missingId(catalog, 'product_ui', id)) report(`product_ui_ids.${index}`, 'Pick a screen')
   })
-  if (choice.charm_ids.length > MAX_CHARMS) report('charm_ids', 'At most 3 charms')
+  if (choice.charm_ids.length > MAX_CHARMS) report('charm_ids', `At most ${MAX_CHARMS} charms`)
   choice.charm_ids.forEach((id, index) => {
     if (missingId(catalog, 'charms', id)) report(`charm_ids.${index}`, 'Pick a charm')
   })
   if (!choice.text.headline.trim()) report('text.headline', 'Add a headline')
 }
+
+// A newly picked bloom sits as an accent at an edge until the role is changed.
+const DEFAULT_BLOOM_ROLE: string = BLOOM_ROLES[2]
 
 export function chooseBloom(current: BloomChoice | null, item: CatalogItem, colour?: string): BloomChoice {
   const colours = item.colours ?? {}
@@ -130,7 +136,7 @@ export function chooseBloom(current: BloomChoice | null, item: CatalogItem, colo
   return {
     asset_id: item.id,
     colour: colour ?? compatibleColour ?? Object.keys(colours)[0] ?? '',
-    role: current?.role ?? 'accent at an edge',
+    role: current?.role ?? DEFAULT_BLOOM_ROLE,
   }
 }
 

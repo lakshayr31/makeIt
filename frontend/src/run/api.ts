@@ -28,13 +28,23 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const text = await res.text()
-  const data = text ? JSON.parse(text) : null
+  const data = parseJson(await res.text())
   if (!res.ok) {
     const detail = data && typeof data === 'object' && 'detail' in data ? data.detail : null
     throw new ApiError(res.status, typeof detail === 'string' ? detail : `Request failed (${res.status})`, data)
   }
   return data as T
+}
+
+// A failing proxy or server can answer in plain text ("Internal Server Error"); read that as no body, so the
+// caller sees "Request failed (500)" rather than a JSON syntax error.
+function parseJson(text: string): unknown {
+  if (!text) return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
 }
 
 export interface NewRun {

@@ -38,7 +38,7 @@ async def _live_review(design_id: str, slot: int) -> Review:
 
 
 def make_toolkit(run: RunRecord, store: RunStorePort) -> Toolkit:
-    registry = Registry.load()
+    registry = Registry.shared()
     sink = store.artifacts(run.id)
     if run.settings.replay is None:
         return Toolkit(Gateway(registry, run.settings, sink), _live_split, _live_review)

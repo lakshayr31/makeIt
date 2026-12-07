@@ -78,24 +78,35 @@ def _load_image(path: Path) -> Image.Image:
         raise hook.ReplayMiss(f"Recording {path.parent.name} has no {path.name}") from err
 
 
+STAMP_MAX_PAD_PX = 8  # largest padding around the stamp text; small images get less
+STAMP_MAX_FONT_PX = 20  # largest stamp font size; short images, or a heading that does not fit, get less
+STAMP_COLOUR = "#15223b"  # the band behind the white stamp text
+
+
+def _truncate_to_width(text: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont, width: float) -> str:
+    """Longest prefix plus … that fits in width (binary search)."""
+    if font.getlength(text) <= width:
+        return text
+    end = bisect_right(range(len(text)), width, key=lambda length: font.getlength(text[:length] + "…")) - 1
+    return text[:max(0, end)].rstrip() + "…"
+
+
 def _stamp(image: Image.Image, version: int, attempt: int, note: str) -> Image.Image:
     stamped = image.convert("RGBA" if "A" in image.getbands() else "RGB")
     width, height = stamped.size
-    pad = min(8, width // 20, height // 8)
+    pad = min(STAMP_MAX_PAD_PX, width // 20, height // 8)
     available = width - 2 * pad
     heading = f"Replay · V{version + 1} · try {attempt}"
-    size = min(20, max(1, height // 4))
+    size = min(STAMP_MAX_FONT_PX, max(1, height // 4))
     font = ImageFont.load_default(size=size)
     if font.getlength(heading) > available:
         font = ImageFont.load_default(size=max(1, int(size * available / font.getlength(heading))))
     text = f"{heading} · {' '.join(note.split())}" if note.strip() else heading
-    if font.getlength(text) > available:
-        end = bisect_right(range(len(text)), available, key=lambda n: font.getlength(text[:n] + "…")) - 1
-        text = text[:max(0, end)].rstrip() + "…"
+    text = _truncate_to_width(text, font, available)
     _, top, _, bottom = font.getbbox(text)
     y = max(0, height - (bottom - top) - 2 * pad)
     draw = ImageDraw.Draw(stamped)
-    draw.rectangle((0, y, width - 1, height - 1), fill="#15223b")
+    draw.rectangle((0, y, width - 1, height - 1), fill=STAMP_COLOUR)
     draw.text((pad, y + pad - top), text, fill="white", font=font)
     return stamped
 
@@ -133,10 +144,10 @@ class ReplayProvider:
             return _stamp(images[0][1], version, attempt, scope.note), None
         if scope.purpose not in ("picture", "compose"):
             raise hook.ReplayMiss(scope.purpose)
-        n = self.recording.slot(version, attempt) + 1
+        file_number = self.recording.slot(version, attempt) + 1
         if scope.purpose == "picture":
-            return _load_image(self.recording.path / f"picture_{n}.png"), None
-        final = _load_image(self.recording.path / f"final_{n}.png")
+            return _load_image(self.recording.path / f"picture_{file_number}.png"), None
+        final = _load_image(self.recording.path / f"final_{file_number}.png")
         return _stamp(final, version, attempt, scope.note), None
 
 

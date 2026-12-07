@@ -7,9 +7,9 @@
   "steps": {
     "director":    {"kind": "chat",  "provider": "flash",  "model_env": "DEEPSEEK_FLASH_MODEL"},
     "copy":        {"kind": "chat",  "provider": "pro",    "model_env": "DEEPSEEK_PRO_MODEL"},
-    "picture":     {"kind": "image", "provider": "openai", "model_env": "OPENAI_IMAGE_MODEL", "model": "gpt-image-2.5-flare"},
-    "compose":     {"kind": "image", "provider": "openai", "model_env": "OPENAI_IMAGE_MODEL", "model": "gpt-image-2.5-flare"},
-    "layers":      {"kind": "image", "provider": "openai", "model_env": "OPENAI_IMAGE_MODEL", "model": "gpt-image-2.5-flare"},
+    "picture":     {"kind": "image", "provider": "openai", "model_env": "OPENAI_IMAGE_MODEL", "model": "gpt-image-2.5-flare", "params": {"max_retries": 2}},
+    "compose":     {"kind": "image", "provider": "openai", "model_env": "OPENAI_IMAGE_MODEL", "model": "gpt-image-2.5-flare", "params": {"max_retries": 2}},
+    "layers":      {"kind": "image", "provider": "openai", "model_env": "OPENAI_IMAGE_MODEL", "model": "gpt-image-2.5-flare", "params": {"max_retries": 0}},
     "layers_text": {"kind": "chat",  "provider": "flash",  "model_env": "DEEPSEEK_FLASH_MODEL"},
     "review":      {"kind": "chat",  "provider": "flash",  "model_env": "DEEPSEEK_FLASH_MODEL"}
   },

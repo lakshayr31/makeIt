@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, SkipValidation, ValidationError
 
 from v2.catalog import kit_catalog
 from v2.hook import ReplayMiss
+from v2.pipeline import UnreadableImage
 from v2.ports import Conflict, PipelinePort, RunStorePort
 from v2.replay import list_recordings
 from v2.schema import (
@@ -70,6 +71,8 @@ def _run_errors() -> Iterator[None]:
         raise HTTPException(404, "Run, version or try not found") from exc
     except ReplayMiss as exc:
         raise HTTPException(400, str(exc)) from exc
+    except UnreadableImage as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def _decode_image(data_url: str) -> tuple[bytes, str]:
