@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { BookOpen, Plus, Trash2 } from 'lucide-react'
 import { deleteDesign, listDesigns, openDesign, timeAgo, type DesignSummary } from './designs'
-import { UploadDialog } from './components/UploadDialog'
+import { NewRunDialog } from './run/NewRunDialog'
+import { RecentRuns } from './run/RecentRuns'
 
 export function HomePage() {
   const [designs, setDesigns] = useState<DesignSummary[] | null>(null)
@@ -29,8 +30,8 @@ export function HomePage() {
         <button className="brand-nav-btn" title="Brand guidelines" onClick={() => (window.location.hash = '#/brand')}>
           <BookOpen size={16} /> <span className="share-label">Brand guidelines</span>
         </button>
-        <button className="share" onClick={() => setCreating(true)}>
-          <Plus size={16} /> <span className="share-label">Create a design</span>
+        <button className="share" aria-label="Create from an ad" onClick={() => setCreating(true)}>
+          <Plus size={16} /> <span className="share-label">Create from an ad</span>
         </button>
       </header>
 
@@ -38,10 +39,11 @@ export function HomePage() {
         <div className="hero">
           <h1>What will you design today?</h1>
           <button className="hero-btn" onClick={() => setCreating(true)}>
-            <Plus size={18} /> Create a design
+            <Plus size={18} /> Create from an ad
           </button>
         </div>
 
+        <RecentRuns />
         <h2>Your designs</h2>
         {designs === null ? (
           <p className="muted">Loading…</p>
@@ -75,7 +77,7 @@ export function HomePage() {
           </div>
         )}
       </main>
-      {creating && <UploadDialog onClose={() => setCreating(false)} />}
+      {creating && <NewRunDialog onClose={() => setCreating(false)} />}
     </div>
   )
 }
