@@ -105,30 +105,43 @@ function CallDetails({ call }: { call: ModelCall }) {
     call.tokens_in == null ? '' : `in ${call.tokens_in}`,
     call.tokens_out == null ? '' : `out ${call.tokens_out}`,
   ].filter(Boolean).join(' · ')
+  const params = Object.entries(call.params)
+  const jsonInputs = call.inputs.filter((artifact) => artifact.kind === 'json')
+  const jsonOutputs = call.outputs.filter((artifact) => artifact.kind === 'json')
+  const hasDeveloperDetails = params.length > 0 || !!tokens || jsonInputs.length > 0 || jsonOutputs.length > 0
 
   return (
     <div className="si-call-details">
       <section className="si-section">
         <h3>Model</h3>
         <p>{call.provider} · {call.model}</p>
-        <div className="si-chips">
-          {Object.entries(call.params).map(([key, value]) => {
-            const param = `${key}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`
-            return <span className="si-param" key={key} title={param}>{param}</span>
-          })}
-          {call.replayed && <span className="si-param">replayed</span>}
-        </div>
+        {call.replayed && <div className="si-chips"><span className="si-param">replayed</span></div>}
       </section>
-      <Artifacts title="Inputs" artifacts={call.inputs} />
-      <Artifacts title="Output" artifacts={call.outputs} />
-      {(tokens || secs || cost) && (
+      <Artifacts title="Inputs" artifacts={call.inputs.filter((artifact) => artifact.kind !== 'json')} />
+      <Artifacts title="Output" artifacts={call.outputs.filter((artifact) => artifact.kind !== 'json')} />
+      {(secs || cost) && (
         <div className="si-metrics">
-          {tokens && <span>{tokens}</span>}
           {secs && <span>{secs}</span>}
           {cost && <span>est. {cost}</span>}
         </div>
       )}
       {call.error && <p className="si-error" role="alert">{call.error}</p>}
+      {hasDeveloperDetails && (
+        <details className="si-dev" key={call.id}>
+          <summary>Details for developers</summary>
+          {params.length > 0 && (
+            <div className="si-chips">
+              {params.map(([key, value]) => {
+                const param = `${key}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`
+                return <span className="si-param" key={key} title={param}>{param}</span>
+              })}
+            </div>
+          )}
+          {tokens && <div className="si-metrics">{tokens}</div>}
+          <Artifacts title="JSON inputs" artifacts={jsonInputs} />
+          <Artifacts title="JSON output" artifacts={jsonOutputs} />
+        </details>
+      )}
     </div>
   )
 }
@@ -160,6 +173,8 @@ export function StepInspector({ run, stepRef, onClose }: StepInspectorProps) {
   const call = step?.calls.find((item) => item.id === callId)
     ?? step?.calls.find((item) => item.error)
     ?? step?.calls[0]
+  const outputs = step?.outputs ?? []
+  const jsonOutputs = outputs.filter((artifact) => artifact.kind === 'json')
 
   return (
     <aside className="si-drawer" role="dialog" aria-labelledby={headingId}>
@@ -195,7 +210,13 @@ export function StepInspector({ run, stepRef, onClose }: StepInspectorProps) {
           </ul>
         )}
         {call && <CallDetails call={call} />}
-        {!!step?.outputs.length && <Artifacts title="Step outputs" artifacts={step.outputs} />}
+        <Artifacts title="Step outputs" artifacts={outputs.filter((artifact) => artifact.kind !== 'json')} />
+        {jsonOutputs.length > 0 && (
+          <details className="si-dev">
+            <summary>Details for developers</summary>
+            <Artifacts title="Step outputs" artifacts={jsonOutputs} />
+          </details>
+        )}
       </div>
     </aside>
   )
