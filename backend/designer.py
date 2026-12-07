@@ -23,6 +23,7 @@ from PIL import Image, ImageDraw
 from agent import complete_json
 from build import open_image
 from config import ASSETS_DIR, GENERATED_DIR, IMAGE_MODEL, ROOT, image_client
+from v2 import hook
 
 KIT = ASSETS_DIR / "brand-kit"
 CATALOG = KIT / "catalog"
@@ -157,6 +158,8 @@ async def flash(system: str, parts: list) -> dict:
 
 
 async def gpt_edit(images: list[tuple[str, Image.Image]], prompt: str, size: str) -> Image.Image:
+    if (gw := hook.active()):
+        return await gw.image_edit(images, prompt, size=size)
     files = []
     for name, im in images:
         buf = io.BytesIO()

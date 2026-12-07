@@ -13,6 +13,13 @@ from PIL import Image, ImageDraw, ImageFont
 
 from review.design import ROOT, crop_with_margin
 
+try:
+    from v2 import hook
+except ImportError:
+    hook = None
+
+_NO_RETRY = hook.NoRetry if hook else ()
+
 PROMPTS = ROOT / "prompts" / "v2"
 TAG_CACHE = ROOT / "assets" / "tags"
 GRID = 8
@@ -68,18 +75,24 @@ async def ask(system, parts):
         else:
             content.append({"type": "text", "text": f"Image `{p[0]}`:"})
             content.append({"type": "image_url", "image_url": {"url": b64(p[1])}})
+    gw = hook.active() if hook else None
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": content},
+    ]
     async with _sem:
         for attempt in range(4):
             try:
+                if gw:
+                    return await gw.chat_json(messages, timeout=20, model_hint="flash")
                 r = await client().chat.completions.create(
                     model=os.environ["DEEPSEEK_FLASH_MODEL"],
                     response_format={"type": "json_object"},
-                    messages=[
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": content},
-                    ],
+                    messages=messages,
                 )
                 return json.loads(r.choices[0].message.content)
+            except _NO_RETRY:
+                raise
             except Exception as e:  # 429s on the shared endpoint, or bad JSON
                 last = e
                 await asyncio.sleep(2 * (attempt + 1))
