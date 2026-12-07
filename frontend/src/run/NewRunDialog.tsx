@@ -18,7 +18,8 @@ const storage: Pick<Storage, 'getItem' | 'setItem'> = {
   setItem: (key, value) => window.localStorage.setItem(key, value),
 }
 
-export function NewRunDialog({ onClose }: { onClose: () => void }) {
+/** onQuickFlow: open the shipped one-step dialog (UploadDialog) instead; it stays reachable from here. */
+export function NewRunDialog({ onClose, onQuickFlow }: { onClose: () => void; onQuickFlow?: () => void }) {
   const [settings, setSettings] = useState(() => loadSettings(storage))
   const [models, setModels] = useState<ModelsInfo | null>(null)
   const [brief, setBrief] = useState('')
@@ -171,6 +172,12 @@ export function NewRunDialog({ onClose }: { onClose: () => void }) {
 
         {startError && <p className="modal-error" role="alert">{startError}</p>}
         <div className="nr-actions">
+          {onQuickFlow && (
+            <button className="nr-quick" type="button" onClick={onQuickFlow} disabled={starting}
+              title="The original flow: straight to finished ads, no plan board">
+              Quick create
+            </button>
+          )}
           {needsImage && <span className="muted">Add an ad</span>}
           <button className="upload-btn nr-start" onClick={start} disabled={!canStart} aria-busy={starting}>
             {starting && <Loader2 size={16} className="spin" />}

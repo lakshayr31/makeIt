@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 import { BookOpen, Plus, Trash2 } from 'lucide-react'
 import { deleteDesign, listDesigns, openDesign, timeAgo, type DesignSummary } from './designs'
+import { UploadDialog } from './components/UploadDialog'
 import { NewRunDialog } from './run/NewRunDialog'
 import { RecentRuns } from './run/RecentRuns'
 
 export function HomePage() {
   const [designs, setDesigns] = useState<DesignSummary[] | null>(null)
   const [query, setQuery] = useState('')
-  const [creating, setCreating] = useState(false)
+  // 'run' = the v2 ad set dialog; 'quick' = the shipped one-step dialog, kept reachable from it
+  const [creating, setCreating] = useState<'run' | 'quick' | null>(null)
 
   const refresh = () => listDesigns().then(setDesigns).catch(() => setDesigns([]))
   useEffect(() => {
@@ -30,7 +32,7 @@ export function HomePage() {
         <button className="brand-nav-btn" title="Brand guidelines" onClick={() => (window.location.hash = '#/brand')}>
           <BookOpen size={16} /> <span className="share-label">Brand guidelines</span>
         </button>
-        <button className="share" aria-label="Create from an ad" onClick={() => setCreating(true)}>
+        <button className="share" aria-label="Create from an ad" onClick={() => setCreating('run')}>
           <Plus size={16} /> <span className="share-label">Create from an ad</span>
         </button>
       </header>
@@ -38,7 +40,7 @@ export function HomePage() {
       <main className="home-body">
         <div className="hero">
           <h1>What will you design today?</h1>
-          <button className="hero-btn" onClick={() => setCreating(true)}>
+          <button className="hero-btn" onClick={() => setCreating('run')}>
             <Plus size={18} /> Create from an ad
           </button>
         </div>
@@ -77,7 +79,8 @@ export function HomePage() {
           </div>
         )}
       </main>
-      {creating && <NewRunDialog onClose={() => setCreating(false)} />}
+      {creating === 'run' && <NewRunDialog onClose={() => setCreating(null)} onQuickFlow={() => setCreating('quick')} />}
+      {creating === 'quick' && <UploadDialog onClose={() => setCreating(null)} />}
     </div>
   )
 }

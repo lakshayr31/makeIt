@@ -10,6 +10,9 @@ interface Snapshot {
   now: number
 }
 
+const RECONNECT_FIRST_MS = 1000
+const RECONNECT_MAX_MS = 5000
+
 function emptySnapshot(id: string): Snapshot {
   return { id, run: null, notFound: false, now: Date.now() }
 }
@@ -23,10 +26,13 @@ export function useRun(id: string) {
     const initial = emptySnapshot(id)
     setSnapshot((previous) => previous.id === id ? previous : initial)
     let cancelled = false
-    let fetchedFallback = false
+    let unsubscribe = () => {}
+    let reconnectTimer: number | undefined
+    let reconnectDelay = RECONNECT_FIRST_MS
 
     function receive(run: RunRecord) {
       if (cancelled) return
+      reconnectDelay = RECONNECT_FIRST_MS
       const next = { id, run, notFound: false, now: Date.now() }
       setSnapshot((previous) => {
         if (previous.id === id && previous.run && previous.run.seq > run.seq) return previous
@@ -34,22 +40,36 @@ export function useRun(id: string) {
       })
     }
 
+    function connect() {
+      unsubscribe = watchRun(id, receive, onLost)
+    }
+
+    // The server never ends the stream on its own, so a closed stream means the backend restarted
+    // or the network dropped. Read the run once, then keep reconnecting until the stream is back;
+    // otherwise a restart (the "Stopped … Resume" case) would leave this page frozen until a reload.
     async function onLost() {
-      if (cancelled || fetchedFallback) return
-      fetchedFallback = true
+      if (cancelled) return
+      unsubscribe()
       try {
         receive(await getRun(id))
       } catch (error) {
-        if (cancelled || !(error instanceof ApiError) || error.status !== 404) return
-        setSnapshot((previous) => previous.id === id && !previous.run
-          ? { ...previous, notFound: true }
-          : previous)
+        if (cancelled) return
+        if (error instanceof ApiError && error.status === 404) {
+          setSnapshot((previous) => previous.id === id && !previous.run
+            ? { ...previous, notFound: true }
+            : previous)
+          return
+        }
       }
+      if (cancelled) return
+      reconnectTimer = window.setTimeout(connect, reconnectDelay)
+      reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS)
     }
 
-    const unsubscribe = watchRun(id, receive, onLost)
+    connect()
     return () => {
       cancelled = true
+      window.clearTimeout(reconnectTimer)
       unsubscribe()
     }
   }, [id])
