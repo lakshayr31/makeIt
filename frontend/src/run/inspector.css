@@ -81,10 +81,21 @@
 }
 
 .si-call-details { display: grid; gap: 14px; }
-.si-call-details + .si-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.si-call-details + :is(.si-section, .si-dev) { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .si-section h3 { margin: 0 0 5px; font-size: 13px; }
 .si-section > p { margin: 0; overflow-wrap: anywhere; }
 .si-section > .si-chips:not(:empty) { margin-top: 6px; }
+
+.si-dev > summary {
+  width: fit-content;
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.si-dev > summary:hover { color: var(--ink-2); }
+.si-dev > :not(summary), .si-body > .si-section + .si-dev { margin-top: 8px; }
 
 .si-artifacts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
 .si-thumbnail { display: grid; gap: 4px; width: 88px; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }

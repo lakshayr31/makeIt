@@ -215,31 +215,51 @@ describe('step inspector', () => {
     expect(renderInspector(run({ steps: [step('plan', { status: 'pending' })] }))).toContain('Not started')
     expect(renderInspector(run({ steps: [step('plan', { status: 'skipped', detail: 'not recorded' })] }))).toContain('not recorded')
 
+    const prompt: Artifact = { name: 'prompt.txt', url: '/generated/prompt.txt', kind: 'text', label: 'Compose prompt' }
+    const request: Artifact = { name: 'request.json', url: '/generated/request.json', kind: 'json', label: 'Model request' }
+    const reply: Artifact = { name: 'reply.json', url: '/generated/reply.json', kind: 'json', label: 'Model reply' }
+    const plan: Artifact = { name: 'plan.json', url: '/generated/plan.json', kind: 'json', label: 'Saved plan' }
     const html = renderInspector(run({ steps: [step('plan', {
-      status: 'error', error: 'Could not finish this step', secs: 6, outputs: [image],
+      status: 'error', error: 'Could not finish this step', secs: 6, outputs: [image, plan],
       calls: [
         call('one', { purpose: 'plan.background', model: 'first-model' }),
         call('two', {
           purpose: 'plan.highlights', model: 'text-model', secs: 5, error: 'Could not read the ad', replayed: true,
-          params: { quality: 'standard' }, inputs: [image], tokens_in: 0, tokens_out: 12, cost_usd: 0.04,
+          params: { quality: 'standard' }, inputs: [image, prompt, request], outputs: [reply],
+          tokens_in: 0, tokens_out: 12, cost_usd: 0.04,
         }),
       ],
     })] }))
-    expect(html).toContain('plan.background · first-model · 1.0s')
-    expect(html).toContain('plan.highlights · text-model · 5.0s')
-    expect(html).toContain('replay · text-model')
-    expect(html).toContain('replayed')
-    expect(html).toContain('quality: standard')
-    expect(html).toContain('in 0 · out 12')
-    expect(html).toContain('est. $0.04')
-    expect(html).toContain('Could not finish this step')
-    expect(html).toContain('Could not read the ad')
-    expect(html).toContain('<h3>Inputs</h3>')
-    expect(html).not.toContain('<h3>Output</h3>')
-    expect(html).toContain('Step outputs')
-    expect(html).toMatch(/href="\/generated\/ad.png" target="_blank"/)
+    const details = /<details class="si-dev">([\s\S]*?)<\/details>/g
+    const summary = '<summary>Details for developers</summary>'
+    const blocks = [...html.matchAll(details)].map(([, content]) => content)
+    expect(blocks).toHaveLength(2)
+    expect(blocks[0].startsWith(summary)).toBe(true)
+    expect(blocks[0]).toContain('<span class="si-param" title="quality: standard">quality: standard</span>')
+    expect(blocks[0]).toContain('in 0 · out 12')
+    expect(blocks[0]).toContain('Model request')
+    expect(blocks[0]).toContain('Model reply')
+    expect(blocks[1]).toContain(summary)
+    expect(blocks[1]).toContain('Saved plan')
+
+    const main = html.replace(details, '')
+    expect(main).toContain('plan.background · first-model · 1.0s')
+    expect(main).toContain('plan.highlights · text-model · 5.0s')
+    expect(main).toContain('replay · text-model')
+    expect(main).toContain('replayed')
+    expect(main).toContain('est. $0.04')
+    expect(main).toContain('Could not finish this step')
+    expect(main).toContain('Could not read the ad')
+    expect(main).toContain('<h3>Inputs</h3>')
+    expect(main).toContain('Compose prompt')
+    expect(main).not.toContain('<h3>Output</h3>')
+    expect(main).not.toMatch(/quality: standard|in 0 · out 12|Model request|Model reply|Saved plan/)
+    expect(main).toContain('Step outputs')
+    expect(main).toMatch(/href="\/generated\/ad.png" target="_blank"/)
 
     const noArtifacts = renderInspector(run({ steps: [step('plan', { calls: [call('one')] })] }))
     expect(noArtifacts).not.toContain('<h3>Inputs</h3>')
+    expect(noArtifacts).not.toContain('<h3>Output</h3>')
+    expect(noArtifacts).not.toContain('Details for developers')
   })
 })
