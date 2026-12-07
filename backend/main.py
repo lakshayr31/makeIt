@@ -6,6 +6,9 @@ import re
 import time
 import mimetypes
 import uuid
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from threading import Lock
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,10 +20,40 @@ from agent import run_edit
 import brand_store
 import chat
 from config import ASSETS_DIR, DESIGNS_DIR, GENERATED_DIR, IMAGE_MODEL, image_client
+from v2.api import make_router
+from v2.pipeline import Pipeline
+from v2.registry import Registry
+from v2.store import RunStore
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
 
-app = FastAPI(title="makeIt")
+
+class _Lazy:
+    def __init__(self, make: Callable[[], object]):
+        self._make = make
+        self._instance = None
+        self._lock = Lock()
+
+    def __getattr__(self, name: str):
+        with self._lock:
+            if self._instance is None:
+                self._instance = self._make()
+        return getattr(self._instance, name)
+
+
+run_store = _Lazy(RunStore)
+run_pipeline = _Lazy(lambda: Pipeline(run_store))
+model_registry = _Lazy(Registry.load)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    run_store.load_all()
+    yield
+
+
+app = FastAPI(title="makeIt", lifespan=lifespan)
+app.include_router(make_router(run_store, run_pipeline, model_registry))
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
 )
@@ -278,9 +311,12 @@ class DesignSave(BaseModel):
 @app.get("/api/designs")
 def list_designs():
     """Newest first; without the heavy canvas state."""
+    hidden_ids = run_store.hidden_design_ids()
     designs = []
     for path in DESIGNS_DIR.glob("*.json"):
         d = json.loads(path.read_text())
+        if d["id"] in hidden_ids:
+            continue
         designs.append({k: d[k] for k in ("id", "name", "updated_at", "width", "height")} | {"thumbnail": f"/design-thumbs/{d['id']}.png?v={int(d['updated_at'])}"})
     return sorted(designs, key=lambda d: d["updated_at"], reverse=True)
 
