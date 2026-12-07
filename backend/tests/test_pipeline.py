@@ -1,16 +1,21 @@
 import asyncio
 import json
+import shutil
 from io import BytesIO
+from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops
 
 import config
-from tests.fakes import FakeStore, Script, ScriptedGateway, fail_in_flight, shipped_hooks, wait_for_run
-from v2 import hook, pipeline
+from tests.fakes import ScriptedProvider, wait_for_run
+from v2 import hook, replay
+from v2.gateway import Gateway
 from v2.pipeline import Pipeline, attempt_of
 from v2.ports import Conflict
+from v2.registry import Registry
 from v2.schema import STOPPED, PictureChoice, Review, RunSettings
+from v2.store import RunStore
 from v2.toolkit import Toolkit
 
 
@@ -40,9 +45,9 @@ async def cancel_pipeline(pipe):
 
 
 class Runs:
-    def __init__(self, store):
+    def __init__(self, store: RunStore):
         self.store = store
-        self.script = Script({
+        self.script = ScriptedProvider({
             "plan.background": {"versions": [{"background": 1, "logo": 2}], "closest_xero_ads": ["2"]},
             "plan.highlights": {
                 "present": ["headline", "picture"], "absent": ["button"],
@@ -71,7 +76,7 @@ class Runs:
                 reply = await hook.active().chat_json([{"role": "user", "content": "Check the ad."}])
                 return Review.model_validate(reply)
 
-            gateway = ScriptedGateway(store.artifacts(run.id), self.script)
+            gateway = Gateway(Registry.load(), run.settings, store.artifacts(run.id), self.script)
             return Toolkit(gateway, split, review)
 
         pipe = Pipeline(self.store, toolkit)
@@ -89,9 +94,17 @@ class Runs:
 
 
 @pytest.fixture
-async def runs(shipped_hooks, monkeypatch):
-    monkeypatch.setattr(pipeline, "fail_in_flight", fail_in_flight)
-    fixture = Runs(FakeStore())
+def run_store(tmp_path, monkeypatch):
+    generated = tmp_path / "generated"
+    monkeypatch.setattr(config, "GENERATED_DIR", generated)
+    monkeypatch.setattr(config, "DESIGNS_DIR", tmp_path / "designs")
+    monkeypatch.setattr(replay, "GENERATED_DIR", generated)
+    return RunStore(generated / "v2runs")
+
+
+@pytest.fixture
+async def runs(run_store):
+    fixture = Runs(run_store)
     try:
         yield fixture
     finally:
@@ -175,12 +188,21 @@ async def test_two_concurrent_approves_one_conflict_one_make(runs):
         assert len(step(attempt_of(done, version.index, 1), "compose").calls) == 1
 
 
-async def test_status_never_done_between_approve_and_first_try(runs):
+async def test_status_never_done_between_approve_and_first_try(runs, monkeypatch):
+    snapshots = []
+    update = runs.store.update
+
+    async def capture(*args, **kwargs):
+        saved = await update(*args, **kwargs)
+        snapshots.append(saved)
+        return saved
+
+    monkeypatch.setattr(runs.store, "update", capture)
     run = await runs.create()
     await runs.wait(run.id, "waiting_plan")
     approved = await runs.pipe.approve(run.id)
     done = await runs.wait(run.id, "done")
-    window = [r for r in runs.store.snapshots if r.id == run.id and approved.seq <= r.seq < done.seq]
+    window = [r for r in snapshots if r.id == run.id and approved.seq <= r.seq < done.seq]
     assert [r.seq for r in window] == list(range(approved.seq, done.seq))
     assert all(r.status == "running" and len(r.versions) == 2 for r in window)
     assert all(step(attempt_of(window[0], v, 1), "picture").status == "pending" for v in range(2))
@@ -317,6 +339,7 @@ async def test_restart_mid_redo_on_done_run_then_resume(runs):
     with pytest.raises(Conflict):
         await runs.pipe.redo(run.id, 0, "compose")
     await cancel_pipeline(runs.pipe)
+    runs.store = RunStore(runs.store.root)
     runs.store.load_all()
     runs.pipe = runs.new_pipeline()
     stopped = runs.store.get(run.id)
@@ -388,3 +411,65 @@ async def test_failed_plan_can_retry(runs):
     waiting = await runs.wait(run.id, "waiting_plan")
     assert step(waiting, "plan").error is None
     assert len(step(waiting, "plan").calls) == 4
+
+
+@pytest.mark.parametrize(("recording_id", "has_picture"), [("360787a60d", True), ("e2d3f40e9b", False)])
+async def test_replay_recording_end_to_end(run_store, monkeypatch, recording_id, has_picture):
+    source = Path(__file__).resolve().parents[1] / "generated" / "recordings" / recording_id
+    if not source.is_dir():
+        pytest.skip(f"Local recording {recording_id} is absent from backend/generated/recordings")
+    shutil.copytree(source, config.GENERATED_DIR / "recordings" / recording_id)
+    monkeypatch.setenv("MAKEIT_REPLAY_DELAY", "0")
+    pipe = Pipeline(run_store)
+    try:
+        run = await pipe.create(None, "png", "", RunSettings(replay=recording_id, versions=3))
+        waiting = await wait_for_run(run_store, run.id, lambda r: r.status in ("waiting_plan", "error"))
+        assert waiting.status == "waiting_plan", step(waiting, "plan").error
+        await pipe.approve(run.id)
+        done = await wait_for_run(run_store, run.id, lambda r: r.status in ("done", "error"))
+    finally:
+        await cancel_pipeline(pipe)
+
+    assert done.status == "done"
+    plan_calls = step(done, "plan").calls
+    assert {c.purpose for c in plan_calls} == {"plan.background", "plan.highlights"}
+    assert all(c.replayed and c.error is None for c in plan_calls)
+    assert len(done.versions) == 3
+    for version in done.versions:
+        number = version.index + 1
+        attempt, = version.attempts
+        design_id = attempt.design_id
+        assert design_id == f"d-run-{run.id}-v{number}-a1"
+        assert attempt.status == "done"
+        assert step(attempt, "publish").status == "done"
+        picture = step(attempt, "picture")
+        if has_picture:
+            call, = picture.calls
+            assert picture.status == "done"
+            assert call.purpose == "picture" and call.replayed and call.error is None
+        else:
+            assert picture.status == "skipped" and picture.detail == "not needed"
+            assert not picture.calls
+            assert attempt.picture is None
+
+        assert step(attempt, "compose").status == "done"
+        compose, = step(attempt, "compose").calls
+        assert compose.purpose == "compose" and compose.replayed and compose.error is None
+        saved_design = json.loads((config.DESIGNS_DIR / f"{design_id}.json").read_text())
+        assert saved_design["name"] == f"Version {number} · try 1"
+        recorded = json.loads((source / f"design_{number}.json").read_text())
+        for step_id, found in (
+            ("review", recorded.get("review") is not None),
+            ("layers", recorded.get("layout") is not None and (source / f"layers_{number}").is_dir()),
+        ):
+            trailing = step(attempt, step_id)
+            assert (trailing.status, trailing.detail) == (("done", "recorded result") if found
+                                                          else ("skipped", "not recorded"))
+
+        published = config.GENERATED_DIR / "ads" / f"{design_id}.png"
+        with (Image.open(artifact_path(compose.outputs[0])) as output,
+              Image.open(source / f"final_{number}.png") as original,
+              Image.open(published) as design):
+            assert output.size == original.size == design.size
+            assert ImageChops.difference(output.convert("RGB"), original.convert("RGB")).getbbox()
+            assert not ImageChops.difference(output.convert("RGB"), design.convert("RGB")).getbbox()
