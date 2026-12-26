@@ -20,6 +20,7 @@ from PIL import Image, ImageFont
 
 from config import GENERATED_DIR, IMAGE_MODEL, image_client
 from designer import flash
+from v2 import hook
 
 ADS = GENERATED_DIR / "ads"
 # Which elements get a cut-out, in stacking order (bottom → top), and how to name them to GPT.
@@ -50,18 +51,28 @@ _client = image_client.with_options(timeout=CALL_TIMEOUT, max_retries=0)
 
 
 async def _edit(ad: Image.Image, prompt: str, transparent: bool) -> Image.Image:
-    buf = io.BytesIO()
-    ad.save(buf, "PNG")
+    # Inside a v2 run the gateway makes the call; this site's retry loop still applies, but NoRetry
+    # (replay miss, missing route) must not be retried.
+    gw = hook.active()
     size = f"{ad.width}x{ad.height}"
-    kwargs = {"model": IMAGE_MODEL, "image": [("ad.png", buf.getvalue(), "image/png")], "prompt": prompt,
-              "size": size, "quality": "medium"}
-    if transparent:
-        kwargs |= {"background": "transparent", "output_format": "png"}  # proven to work on this endpoint
+    if gw is None:
+        # kwargs (and _client below) are used only on this non-gateway path.
+        buf = io.BytesIO()
+        ad.save(buf, "PNG")
+        kwargs = {"model": IMAGE_MODEL, "image": [("ad.png", buf.getvalue(), "image/png")], "prompt": prompt,
+                  "size": size, "quality": "medium"}
+        if transparent:
+            kwargs |= {"background": "transparent", "output_format": "png"}  # proven to work on this endpoint
     last: Exception | None = None
     for attempt in range(2):
         try:
+            if gw:
+                return await gw.image_edit([("ad", ad)], prompt, size=size,
+                                           background="transparent" if transparent else None, timeout=CALL_TIMEOUT)
             r = await _client.images.edit(**kwargs)
             return Image.open(io.BytesIO(base64.b64decode(r.data[0].b64_json)))
+        except hook.NoRetry:
+            raise
         except Exception as err:  # a stall or a shared-endpoint hiccup: one more go, then give up
             last = err
             print(f"breaker call failed (attempt {attempt + 1}): {err!r}", flush=True)

@@ -14,6 +14,7 @@ from collections.abc import Callable
 from openai import APIConnectionError, APITimeoutError, RateLimitError
 
 from config import LLMS
+from v2 import hook
 
 OPS_SPEC = """
 Coordinates are canvas pixels; (0,0) is top-left. Ops are applied in order; later ops sit on top.
@@ -53,17 +54,25 @@ async def complete_json(model: str, messages: list[dict], retries: int = 3,
 
     timeout: give up on a hung call after this many seconds and retry it (None = SDK default).
     """
-    client, model_name = LLMS[model]
-    if timeout:
-        client = client.with_options(timeout=timeout, max_retries=0)
+    # Inside a v2 run the gateway makes the call; this site's retry loop still applies, but NoRetry
+    # (replay miss, missing route) must not be retried.
+    gw = hook.active()
+    if gw is None:
+        client, model_name = LLMS[model]
+        if timeout:
+            client = client.with_options(timeout=timeout, max_retries=0)
     for attempt in range(retries + 1):
         try:
+            if gw:
+                return await gw.chat_json(messages, timeout=timeout, model_hint=model)
             resp = await client.chat.completions.create(
                 model=model_name,
                 messages=messages,
                 response_format={"type": "json_object"},
             )
             return json.loads(resp.choices[0].message.content or "{}")
+        except hook.NoRetry:
+            raise
         except (RateLimitError, APITimeoutError, APIConnectionError):
             if attempt == retries:
                 raise

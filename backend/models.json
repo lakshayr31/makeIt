@@ -1,0 +1,21 @@
+{
+  "providers": {
+    "openai": {"base_url": null, "key_env": "OPENAI_API_KEY"},
+    "flash":  {"base_url_env": "DEEPSEEK_FLASH_BASE_URL", "key_env": "DEEPSEEK_FLASH_API_KEY"},
+    "pro":    {"base_url_env": "DEEPSEEK_PRO_BASE_URL",   "key_env": "DEEPSEEK_PRO_API_KEY"}
+  },
+  "steps": {
+    "director":    {"kind": "chat",  "provider": "flash",  "model_env": "DEEPSEEK_FLASH_MODEL"},
+    "copy":        {"kind": "chat",  "provider": "pro",    "model_env": "DEEPSEEK_PRO_MODEL"},
+    "picture":     {"kind": "image", "provider": "openai", "model_env": "OPENAI_IMAGE_MODEL", "model": "gpt-image-2.5-flare", "params": {"max_retries": 2}},
+    "compose":     {"kind": "image", "provider": "openai", "model_env": "OPENAI_IMAGE_MODEL", "model": "gpt-image-2.5-flare", "params": {"max_retries": 2}},
+    "layers":      {"kind": "image", "provider": "openai", "model_env": "OPENAI_IMAGE_MODEL", "model": "gpt-image-2.5-flare", "params": {"max_retries": 0}},
+    "layers_text": {"kind": "chat",  "provider": "flash",  "model_env": "DEEPSEEK_FLASH_MODEL"},
+    "review":      {"kind": "chat",  "provider": "flash",  "model_env": "DEEPSEEK_FLASH_MODEL"}
+  },
+  "image_models": ["gpt-image-2.5-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"],
+  "prices": {
+    "chat_per_mtok": {"default": {"in": 0.5, "out": 2.0}},
+    "image_per_call": {"default": {"low": 0.02, "medium": 0.05, "high": 0.2}}
+  }
+}

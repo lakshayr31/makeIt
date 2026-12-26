@@ -23,6 +23,7 @@ from PIL import Image, ImageDraw
 from agent import complete_json
 from build import open_image
 from config import ASSETS_DIR, GENERATED_DIR, IMAGE_MODEL, ROOT, image_client
+from v2 import hook
 
 KIT = ASSETS_DIR / "brand-kit"
 CATALOG = KIT / "catalog"
@@ -60,6 +61,9 @@ def load(name: str) -> list[dict]:
 
 
 def kit_path(url: str) -> Path:
+    # /assets/ URLs follow ASSETS_DIR (moved by MAKEIT_ASSETS_DIR in tests); anything else is repo-relative.
+    if url.startswith("/assets/"):
+        return ASSETS_DIR / url.removeprefix("/assets/")
     return ROOT / url.lstrip("/")
 
 
@@ -154,6 +158,10 @@ async def flash(system: str, parts: list) -> dict:
 
 
 async def gpt_edit(images: list[tuple[str, Image.Image]], prompt: str, size: str) -> Image.Image:
+    # Inside a v2 run the gateway makes the call (and records it); this site has no retry loop, so the
+    # gateway's live provider lets the SDK retry instead (models.json max_retries).
+    if (gw := hook.active()):
+        return await gw.image_edit(images, prompt, size=size)
     files = []
     for name, im in images:
         buf = io.BytesIO()
